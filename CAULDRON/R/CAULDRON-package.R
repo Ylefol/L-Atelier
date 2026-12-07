@@ -51,6 +51,7 @@
 #' @importFrom scDblFinder scDblFinder
 #' @importFrom SingleR SingleR
 #' @importFrom basilisk BasiliskEnvironment basiliskRun
+#' @importFrom limma removeBatchEffect
 
 # ============================================================================
 # Parallel computing

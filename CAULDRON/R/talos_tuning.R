@@ -36,17 +36,16 @@
 #'     PCA components (at fixed \code{k}, \code{type}, \code{method}, and
 #'     \code{resolution}) and community detection is applied.  Graph modularity
 #'     measures how cleanly the resulting partition separates relative to a
-#'     random null.  This is the primary optimisation target: the \code{n_pcs}
-#'     at the elbow of the modularity curve is the point of diminishing returns
-#'     — adding more components no longer meaningfully improves cluster
-#'     separation.  K, method, and resolution are held fixed; use
-#'     \code{\link{TALOS_tune_k}} and \code{\link{TALOS_tune_resolution}}
-#'     afterwards to optimise those.}
+#'     random null, as a function of \code{n_pcs}.  K, method, and resolution
+#'     are held fixed; use \code{\link{TALOS_tune_k}} and
+#'     \code{\link{TALOS_tune_resolution}} afterwards to tune those.}
 #' }
 #'
-#' The elbow in the modularity curve is detected via the kneedle method (point
-#' of maximum perpendicular distance from the line connecting the first and
-#' last values).
+#' No automatic "best" value is suggested — a single-metric elbow heuristic on
+#' a short, somewhat noisy curve collapses a judgment call (what cluster
+#' granularity/structure you actually want) into one number, and in practice
+#' gets overridden anyway. Inspect \code{results}/\code{plot} and choose
+#' \code{n_pcs} directly.
 #'
 #' @param sce A \code{SingleCellExperiment} with \code{"PCA"} in
 #'   \code{reducedDims} (run \code{\link{TALOS_run_pca}} first).  The stored
@@ -78,10 +77,7 @@
 #'       \code{n_pcs}, \code{cum_var} (cumulative \% variance explained),
 #'       \code{modularity} (mean over \code{n_runs}), \code{n_clusters}.}
 #'     \item{\code{plot}}{Two-panel line plot (cumulative variance explained
-#'       and graph modularity vs \code{n_pcs}), with a red dashed vertical
-#'       line marking the suggested value.}
-#'     \item{\code{best_n_pcs}}{Suggested number of components — the elbow of
-#'       the modularity curve.}
+#'       and graph modularity vs \code{n_pcs}).}
 #'     \item{\code{params}}{List of sweep parameters for reproducibility.}
 #'   }
 #' @export
@@ -147,20 +143,14 @@ TALOS_tune_pc <- function(sce,
 
   res_df <- do.call(rbind, results)
 
-  # ── Elbow in modularity curve ─────────────────────────────────────────────────
-  best_n_pcs <- .talos_pc_elbow(res_df$n_pcs, res_df$modularity)
-
-  p <- .talos_tune_pc_plot(res_df, best_n_pcs)
+  p <- .talos_tune_pc_plot(res_df)
 
   if (verbose)
-    cat(sprintf(
-      "%s\n  Suggested n_pcs: %d (elbow in graph modularity)\n%s\n",
-      strrep("\u2500", 56), best_n_pcs, strrep("\u2500", 56)))
+    cat(sprintf("%s\n", strrep("\u2500", 56)))
 
   structure(
     list(results    = res_df,
          plot       = p,
-         best_n_pcs = best_n_pcs,
          params     = list(n_pcs_range = n_pcs_range,
                            k           = as.integer(k),
                            type        = type,
@@ -176,8 +166,7 @@ TALOS_tune_pc <- function(sce,
 #' @export
 print.talos_pc_sweep <- function(x, ...) {
   cat("\u2500\u2500 TALOS PC sweep \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n")
-  cat(sprintf("  n_pcs tested   : %s\n", paste(x$params$n_pcs_range, collapse = ", ")))
-  cat(sprintf("  Suggested n_pcs: %d  (elbow in graph modularity)\n", x$best_n_pcs))
+  cat(sprintf("  n_pcs tested: %s\n", paste(x$params$n_pcs_range, collapse = ", ")))
   cat(sprintf("  k: %d  |  method: %s  |  resolution: %s\n\n",
               x$params$k, x$params$method, x$params$resolution))
   print(x$results, row.names = FALSE)
@@ -213,8 +202,9 @@ print.talos_pc_sweep <- function(x, ...) {
 #' }
 #'
 #' Both metrics are normalised to \eqn{[0, 1]} and averaged into a composite
-#' score.  The parameter combination with the highest composite score is
-#' suggested as the optimum.
+#' score, reported per combination in \code{results} — no single combination
+#' is picked out as a suggestion. Inspect \code{results}/\code{plot} and
+#' choose directly.
 #'
 #' @param sce A \code{SingleCellExperiment} with \code{"PCA"} in
 #'   \code{reducedDims} (run \code{\link{TALOS_run_pca}} first).
@@ -251,10 +241,7 @@ print.talos_pc_sweep <- function(x, ...) {
 #'       \code{results}.  Passed directly to
 #'       \code{ASPIS_plot_embedding_grid()} for visual comparison.}
 #'     \item{\code{plot}}{Tile heatmap of composite score (or KNN overlap if
-#'       no clusters) across the n_neighbors × min_dist grid, with the best
-#'       combination outlined in red.}
-#'     \item{\code{best_params}}{Named list (\code{n_neighbors},
-#'       \code{min_dist}) for the combination with the highest composite score.}
+#'       no clusters) across the n_neighbors × min_dist grid.}
 #'     \item{\code{params}}{List of sweep parameters for reproducibility.}
 #'   }
 #' @export
@@ -365,24 +352,15 @@ TALOS_tune_umap <- function(sce,
       if (has_clusters) (s1 + s2) / 2 else s1
     }
 
-    best_i      <- which.max(res_df$composite)
-    best_params <- list(n_neighbors = k_graph,
-                        min_dist    = res_df$min_dist[best_i])
-
-    p <- .talos_tune_umap_graph_plot(res_df, best_params, has_clusters)
+    p <- .talos_tune_umap_graph_plot(res_df, has_clusters)
 
     if (verbose)
-      cat(sprintf(
-        "%s\n  Best min_dist: %.2f  (composite = %.3f)\n%s\n",
-        strrep("-", 56),
-        best_params$min_dist, res_df$composite[best_i],
-        strrep("-", 56)))
+      cat(sprintf("%s\n", strrep("-", 56)))
 
     return(structure(
       list(results     = res_df,
            embeddings  = embeddings,
            plot        = p,
-           best_params = best_params,
            params      = list(type              = "umap",
                               use_rep           = use_rep,
                               n_dims            = n_dims,
@@ -457,25 +435,15 @@ TALOS_tune_umap <- function(sce,
     if (has_clusters) (s1 + s2) / 2 else s1
   }
 
-  best_i      <- which.max(res_df$composite)
-  best_params <- list(n_neighbors = res_df$n_neighbors[best_i],
-                      min_dist    = res_df$min_dist[best_i])
-
-  p <- .talos_tune_umap_plot(res_df, best_params, has_clusters)
+  p <- .talos_tune_umap_plot(res_df, has_clusters)
 
   if (verbose)
-    cat(sprintf(
-      "%s\n  Best combo : n_neighbors = %d, min_dist = %.2f  (composite = %.3f)\n%s\n",
-      strrep("-", 56),
-      best_params$n_neighbors, best_params$min_dist,
-      res_df$composite[best_i],
-      strrep("-", 56)))
+    cat(sprintf("%s\n", strrep("-", 56)))
 
   structure(
     list(results     = res_df,
          embeddings  = embeddings,
          plot        = p,
-         best_params = best_params,
          params      = list(type              = "umap",
                             use_rep           = use_rep,
                             n_dims            = n_dims,
@@ -517,9 +485,10 @@ TALOS_tune_umap <- function(sce,
 #' }
 #'
 #' Both metrics are normalised to \eqn{[0, 1]} and averaged into a composite
-#' score.  The perplexity with the highest composite score is suggested.
-#' Perplexity values exceeding \eqn{N / 3} (where \eqn{N} is the number of
-#' cells) are invalid for tSNE and are silently removed before sweeping.
+#' score, reported per perplexity value in \code{results} — no single value
+#' is picked out as a suggestion. Perplexity values exceeding \eqn{N / 3}
+#' (where \eqn{N} is the number of cells) are invalid for tSNE and are
+#' silently removed before sweeping.
 #'
 #' This function returns the same \code{talos_embedding_sweep} class as
 #' \code{\link{TALOS_tune_umap}}, so \code{print} and downstream helpers work
@@ -555,10 +524,7 @@ TALOS_tune_umap <- function(sce,
 #'       Passed directly to \code{ASPIS_plot_embedding_grid()} for visual
 #'       comparison.}
 #'     \item{\code{plot}}{Multi-panel line plot (KNN overlap, mean silhouette
-#'       if available, composite vs perplexity), with a red dashed vertical
-#'       line at the suggested value.}
-#'     \item{\code{best_params}}{Named list (\code{perplexity}) for the value
-#'       with the highest composite score.}
+#'       if available, composite vs perplexity).}
 #'     \item{\code{params}}{List of sweep parameters for reproducibility.}
 #'   }
 #' @export
@@ -646,30 +612,22 @@ TALOS_tune_tsne <- function(sce,
 
   res_df <- do.call(rbind, results)
 
-  # ── Composite score and best params ──────────────────────────────────────────
+  # ── Composite score ───────────────────────────────────────────────────────────
   res_df$composite <- {
     s1 <- .talos_safe_norm(res_df$knn_overlap)
     s2 <- if (has_clusters) .talos_safe_norm(res_df$mean_sil) else rep(0, nrow(res_df))
     if (has_clusters) (s1 + s2) / 2 else s1
   }
 
-  best_i      <- which.max(res_df$composite)
-  best_params <- list(perplexity = res_df$perplexity[best_i])
-
-  p <- .talos_tune_tsne_plot(res_df, best_params)
+  p <- .talos_tune_tsne_plot(res_df)
 
   if (verbose)
-    cat(sprintf(
-      "%s\n  Best perplexity: %g  (composite = %.3f)\n%s\n",
-      strrep("\u2500", 56),
-      best_params$perplexity, res_df$composite[best_i],
-      strrep("\u2500", 56)))
+    cat(sprintf("%s\n", strrep("\u2500", 56)))
 
   structure(
     list(results     = res_df,
          embeddings  = embeddings,
          plot        = p,
-         best_params = best_params,
          params      = list(type             = "tsne",
                             use_rep          = use_rep,
                             n_dims           = n_dims,
@@ -693,15 +651,11 @@ print.talos_embedding_sweep <- function(x, ...) {
   if (type == "umap") {
     cat(sprintf("  n_neighbors: %s\n",
                 paste(x$params$n_neighbors_range, collapse = ", ")))
-    cat(sprintf("  min_dist   : %s\n",
+    cat(sprintf("  min_dist   : %s\n\n",
                 paste(x$params$min_dist_range, collapse = ", ")))
-    cat(sprintf("  Best       : n_neighbors = %d, min_dist = %.2f\n\n",
-                x$best_params$n_neighbors, x$best_params$min_dist))
   } else {
-    cat(sprintf("  Perplexity : %s\n",
+    cat(sprintf("  Perplexity : %s\n\n",
                 paste(x$params$perplexity_range, collapse = ", ")))
-    cat(sprintf("  Best       : perplexity = %g\n\n",
-                x$best_params$perplexity))
   }
 
   print(x$results, row.names = FALSE)
@@ -711,23 +665,9 @@ print.talos_embedding_sweep <- function(x, ...) {
 
 # ── Internal helpers ──────────────────────────────────────────────────────────
 
-# Kneedle elbow for TALOS_tune_pc: point of maximum perpendicular distance
-# from the line connecting the first and last (n_pcs, modularity) point.
-.talos_pc_elbow <- function(x, y) {
-  n <- length(x)
-  if (n <= 2L) return(x[which.max(y)])
-  x_n <- (x - min(x)) / (max(x) - min(x))
-  y_n <- (y - min(y)) / (max(y) - min(y) + .Machine$double.eps)
-  dx  <- x_n[n] - x_n[1L]
-  dy  <- y_n[n] - y_n[1L]
-  dists <- abs(dy * x_n - dx * y_n + x_n[n] * y_n[1L] - y_n[n] * x_n[1L]) /
-           sqrt(dx^2 + dy^2)
-  x[which.max(dists)]
-}
-
 
 # Two-panel line plot for TALOS_tune_pc (cum_var + modularity vs n_pcs).
-.talos_tune_pc_plot <- function(res_df, best_n_pcs) {
+.talos_tune_pc_plot <- function(res_df) {
   metrics <- c("cum_var", "modularity")
   lab_map <- c(cum_var    = "Cumulative variance\nexplained (%)",
                modularity = "Graph modularity")
@@ -742,13 +682,10 @@ print.talos_embedding_sweep <- function(x, ...) {
   ggplot(df_long, aes(x = n_pcs, y = value)) +
     geom_line(colour = "#4E79A7", linewidth = 0.8) +
     geom_point(colour = "#4E79A7", size = 2.5) +
-    geom_vline(xintercept = best_n_pcs,
-               linetype = "dashed", colour = "#E15759", linewidth = 0.7) +
     facet_wrap(~ metric, scales = "free_y", ncol = 1) +
-    labs(x       = "Number of PCs",
-         y       = NULL,
-         title   = "PCA component sweep",
-         caption = sprintf("Red dashed: suggested n_pcs = %d", best_n_pcs)) +
+    labs(x     = "Number of PCs",
+         y     = NULL,
+         title = "PCA component sweep") +
     theme_bw(base_size = 12) +
     theme(panel.grid.minor = element_blank())
 }
@@ -782,7 +719,7 @@ print.talos_embedding_sweep <- function(x, ...) {
 
 
 # Line plot for UMAP sweep in graph-aligned mode (min_dist only).
-.talos_tune_umap_graph_plot <- function(res_df, best_params, has_sil) {
+.talos_tune_umap_graph_plot <- function(res_df, has_sil) {
   metrics    <- if (has_sil) c("knn_overlap", "mean_sil", "composite") else c("knn_overlap")
   labels_map <- c(knn_overlap = "KNN overlap",
                   mean_sil    = "Mean silhouette (2D)",
@@ -798,21 +735,17 @@ print.talos_embedding_sweep <- function(x, ...) {
   ggplot(df_long, aes(x = min_dist, y = value)) +
     geom_line(colour = "#4E79A7", linewidth = 0.8) +
     geom_point(colour = "#4E79A7", size = 2.5) +
-    geom_vline(xintercept = best_params$min_dist,
-               linetype = "dashed", colour = "#E15759", linewidth = 0.7) +
     facet_wrap(~ metric, scales = "free_y", ncol = 1) +
-    labs(x       = "min_dist",
-         y       = NULL,
-         title   = "UMAP min_dist sweep (graph-aligned)",
-         caption = sprintf("Red dashed: suggested min_dist = %.2f  |  n_neighbors fixed at %d",
-                           best_params$min_dist, best_params$n_neighbors)) +
+    labs(x     = "min_dist",
+         y     = NULL,
+         title = "UMAP min_dist sweep (graph-aligned)") +
     theme_bw(base_size = 12) +
     theme(panel.grid.minor = element_blank())
 }
 
 
 # Tile heatmap for UMAP sweep (n_neighbors × min_dist).
-.talos_tune_umap_plot <- function(res_df, best_params, has_sil) {
+.talos_tune_umap_plot <- function(res_df, has_sil) {
 
   score_col <- if (has_sil) "composite" else "knn_overlap"
   score_lab <- if (has_sil) "Composite score\n(KNN overlap + silhouette)"
@@ -822,15 +755,8 @@ print.talos_embedding_sweep <- function(x, ...) {
   res_df$min_dist    <- factor(res_df$min_dist)
   res_df$raw_val     <- res_df[[score_col]]
 
-  best_nn <- factor(best_params$n_neighbors, levels = levels(res_df$n_neighbors))
-  best_md <- factor(best_params$min_dist,    levels = levels(res_df$min_dist))
-
   ggplot(res_df, aes(x = min_dist, y = n_neighbors, fill = raw_val)) +
     geom_tile(colour = "white", linewidth = 0.4) +
-    geom_tile(data = res_df[res_df$n_neighbors == best_nn &
-                              res_df$min_dist    == best_md, ],
-              aes(x = min_dist, y = n_neighbors),
-              fill  = NA, colour = "#E15759", linewidth = 1.5) +
     scale_fill_gradient(low = "#EFF3FF", high = "#2171B5",
                         name = score_lab, na.value = "grey90") +
     labs(x     = "min_dist",
@@ -842,7 +768,7 @@ print.talos_embedding_sweep <- function(x, ...) {
 
 
 # Line plot for tSNE sweep (perplexity).
-.talos_tune_tsne_plot <- function(res_df, best_params) {
+.talos_tune_tsne_plot <- function(res_df) {
 
   metrics    <- c("knn_overlap", "composite")
   labels_map <- c(knn_overlap = "KNN overlap",
@@ -860,14 +786,10 @@ print.talos_embedding_sweep <- function(x, ...) {
   ggplot(df_long, aes(x = perplexity, y = value)) +
     geom_line(colour = "#4E79A7", linewidth = 0.8) +
     geom_point(colour = "#4E79A7", size = 2.5) +
-    geom_vline(xintercept = best_params$perplexity,
-               linetype = "dashed", colour = "#E15759", linewidth = 0.7) +
     facet_wrap(~ metric, scales = "free_y", ncol = 1) +
-    labs(x       = "Perplexity",
-         y       = NULL,
-         title   = "tSNE perplexity sweep",
-         caption = sprintf("Red dashed: suggested perplexity = %g",
-                           best_params$perplexity)) +
+    labs(x     = "Perplexity",
+         y     = NULL,
+         title = "tSNE perplexity sweep") +
     theme_bw(base_size = 12) +
     theme(panel.grid.minor = element_blank())
 }

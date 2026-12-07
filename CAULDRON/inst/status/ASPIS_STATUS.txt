@@ -1,11 +1,67 @@
 ================================================================================
 ASPIS STATUS - Visualisation
 ================================================================================
-Last Updated: 2026-07-22
+Last Updated: 2026-12-03
 
 ================================================================================
 IMPLEMENTED FUNCTIONS
 ================================================================================
+aspis_enrichment.R:
+-------------------
+ASPIS_plot_gsea_dotplot(result, collection=NULL, top_n=20L, title="GSEA",
+                         font_size=8, max_label_length=55,
+                         title_wrap_width=60)
+  - Added 2026-12-02. Moved from talaria_export.R's private
+    .talaria_gsea_dotplot() helper -- that existed only as an internal
+    called from inside TALARIA_export_gsea()'s file-writing loop, with no
+    way to call it directly and get a ggplot back. Per the project's module
+    split (TALARIA = I/O/export, ASPIS = visualisation), drawing logic
+    belongs here; TALARIA_export_gsea() now calls this function instead of
+    duplicating plotting code
+  - Takes a keraunos_gsea object directly (one cluster's result) -- for a
+    keraunos_gsea_multi object (KERAUNOS_gsea_pseudobulk()), index into
+    result$results[["<cluster>"]] first
+  - collection=NULL (default) uses every tested gene set; pass a value
+    matching result$results$collection (e.g. "GO:BP", "C2:CP:REACTOME") to
+    restrict to one collection -- this is what lets a single collection's
+    dotplot be remade/tweaked directly without re-running the full export
+  - NES on x-axis, pathway on y-axis (word-wrapped at max_label_length,
+    underscore treated as break point for MSigDB-style names, never
+    truncated), point size = gene set size, colour = -log10(padj)
+  - top_n split evenly between top enriched (NES>0) and top depleted
+    (NES<0) by padj
+  - font_size/max_label_length/title_wrap_width: same tunable-text design
+    as GAIA's AETHER_plot_gsea_dotplot() -- title/subtitle scale off
+    font_size (+4/+1)
+  - Returns ggplot, or NULL if nothing has non-NA padj/NES after filtering
+
+ASPIS_plot_ora_dotplot(result, top_n=20L, title="ORA",
+                        low_colour="#fee5d9", high_colour="#a50f15",
+                        font_size=8, max_label_length=55,
+                        title_wrap_width=60)
+  - Added 2026-12-02. Moved from talaria_export.R's private
+    .talaria_ora_dotplot() helper, same rationale as
+    ASPIS_plot_gsea_dotplot() above. TALARIA_export_ora() now calls this
+    function instead of duplicating plotting code
+  - Takes a keraunos_ora object directly (one direction's result) -- for a
+    keraunos_ora_multi object (KERAUNOS_ora_pseudobulk()), index into
+    result$results[["<cluster>"]]$up or $down first
+  - Fold enrichment on x-axis, term on y-axis (word-wrapped, faceted by
+    source database), point size = intersection size, colour =
+    -log10(p-value)
+  - low_colour/high_colour let "up" and "down" directions get distinct
+    colour families (red/blue) when plotted side by side -- TALARIA_export_ora()
+    uses this for its combined up/down panel
+  - Returns ggplot, or NULL if result$significant has no rows
+
+.aspis_wrap_label(label, width, underscore_breaks=FALSE)
+  - Added 2026-12-02. Moved from talaria_export.R's .talaria_wrap_label().
+    Word-wraps (never truncates with "...") a label at a given character
+    width. underscore_breaks=TRUE treats "_" as the break point for
+    MSigDB-style pathway names (no literal spaces); FALSE wraps directly
+    (gprofiler2 term_name / plain titles). Shared by both dotplot functions
+    above. Not exported
+
 aspis_composition.R:
 ---------------------
 ASPIS_plot_propeller(propeller_result, palette=NULL, ncol=NULL,
@@ -96,6 +152,21 @@ ASPIS_plot_elbow(sce, n_show=50, n_pcs=NULL, show_cumulative=TRUE,
   - Requires TALOS_run_pca() to have been run first
   - Returns ggplot object
 
+ASPIS_plot_embedding_covariates(result, low_colour="white", high_colour="#A31D1D",
+                                 show_values=TRUE, title=...)
+  - Tile heatmap of the R^2 matrix from AEGIS_check_embedding_covariates():
+    embedding dimensions (e.g. PC1, PC2...) on y, covariates on x, fill = R^2
+  - White-to-red sequential fill (bounded 0-1) — not diverging, since R^2
+    has no meaningful negative/positive sign the way scaled expression does
+  - show_values overlays the numeric R^2 per tile (same pattern as the
+    Allen-agreement tile plots in Nico_midbrain's marker_analysis script)
+  - 2026-12-03: added alongside AEGIS_check_embedding_covariates() /
+    PYRI_regress_covariates() — see AEGIS_STATUS.txt for the motivating case
+  - Takes the list returned by AEGIS_check_embedding_covariates() directly,
+    not an SCE — same input-object pattern as ASPIS_plot_propeller() taking
+    a KERAUNOS_propeller_proportions() result rather than the SCE itself
+  - Returns ggplot object
+
 ASPIS_plot_umap(sce, colour_by="cluster", point_size=0.8, point_alpha=0.6,
                  palette=NULL, title=NULL, label_clusters=FALSE,
                  label_size=4, assay_name="logcounts")
@@ -121,7 +192,8 @@ ASPIS_plot_embedding_grid(sweep, sce, colour_by="cluster", point_size=0.3,
   - Reads pre-computed embeddings from sweep$embeddings (no re-computation)
   - UMAP: laid out as n_neighbors × min_dist grid (ncol = n min_dist values)
   - tSNE: row(s) of perplexity panels (ncol = min(3, n_perplexity))
-  - Best combination marked with ★ in panel title
+  - 2026-12-01: no longer marks a "best" combination (TALOS_tune_umap/
+    TALOS_tune_tsne no longer compute sweep$best_params -- see TALOS_STATUS.txt)
   - colour_by: colData column (cluster, region, condition, etc.) or gene name;
     discrete → categorical palette; continuous/gene → gradient
   - Requires talos_embedding_sweep object; works for both UMAP and tSNE

@@ -34,7 +34,12 @@ broader, more robust clusters. Default \code{20}.}
 \item{verbose}{Logical. Print a summary. Default \code{TRUE}.}
 }
 \value{
-SCE with \code{metadata(sce)$snn_graph} populated.
+SCE with \code{metadata(sce)$snn_graph} populated. The actually
+applied \code{k} and number of PCs are also recorded in
+\code{metadata(sce)$snn_k} and \code{metadata(sce)$snn_n_pcs}
+respectively, so downstream reporting (e.g.
+\code{\link{TALARIA_export_first_steps}}) can reflect what was really
+used rather than a sweep's recommendation.
 }
 \description{
 Constructs a SNN graph from a reduced-dimension representation using

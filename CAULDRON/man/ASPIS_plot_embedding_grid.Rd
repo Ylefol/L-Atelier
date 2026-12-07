@@ -43,8 +43,7 @@ A \code{ggplot} object.
 \description{
 Takes the output of \code{\link{TALOS_tune_umap}} or
 \code{\link{TALOS_tune_tsne}} and plots every parameter combination as a
-small embedding, arranged in a grid.  The best combination (by composite
-score) is marked with a \code{★} in its panel title.
+small embedding, arranged in a grid.
 }
 \details{
 Embeddings are read directly from the sweep object (pre-computed during the

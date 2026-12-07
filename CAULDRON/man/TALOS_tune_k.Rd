@@ -69,10 +69,7 @@ A \code{talos_k_sweep} list with:
 \item{\code{results}}{Data frame with one row per k: \code{k},
 \code{n_clusters}, \code{modularity} (mean over \code{n_runs}),
 \code{mean_sil} (\code{NA} if silhouette was skipped).}
-\item{\code{plot}}{Multi-panel line plot (one panel per metric) with a
-red dashed vertical line marking the suggested \code{k}.}
-\item{\code{best_k}}{Suggested k — the value with the highest mean
-silhouette (or highest modularity when silhouette is skipped).}
+\item{\code{plot}}{Multi-panel line plot (one panel per metric).}
 \item{\code{params}}{List of sweep parameters for reproducibility.}
 }
 }

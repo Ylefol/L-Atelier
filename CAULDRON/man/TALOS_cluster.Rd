@@ -32,7 +32,12 @@ Default \code{"cluster"}.}
 \item{verbose}{Logical. Print a summary. Default \code{TRUE}.}
 }
 \value{
-SCE with cluster labels in \code{colData(sce)[[cluster_col]]}.
+SCE with cluster labels in \code{colData(sce)[[cluster_col]]}. The
+actually applied \code{method} and \code{resolution} are also recorded
+in \code{metadata(sce)$cluster_method} and
+\code{metadata(sce)$cluster_resolution} respectively, so downstream
+reporting (e.g. \code{\link{TALARIA_export_first_steps}}) can reflect
+what was really used rather than a sweep's recommendation.
 }
 \description{
 Applies Leiden or Louvain community detection to the SNN graph built by

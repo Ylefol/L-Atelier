@@ -1,7 +1,7 @@
 ================================================================================
 KERAUNOS STATUS - Differential Expression & Gene Set Enrichment
 ================================================================================
-Last Updated: 2026-07-20
+Last Updated: 2026-12-01
 
 ================================================================================
 IMPLEMENTED FUNCTIONS
@@ -274,6 +274,24 @@ KERAUNOS_gsea_pseudobulk(de_result, gene_sets=NULL, species="Homo sapiens",
   - Returns keraunos_gsea_multi: $results (list of keraunos_gsea per cluster),
     $significant (list of sig tables), $summary (cluster summary df),
     $skipped, $params
+  - 2026-12-01 fix: each cluster's $results/$significant now get a
+    `collection` column (finest available tag -- the requested subcollection,
+    e.g. "GO:BP"/"CP:REACTOME", or the top-level code, e.g. "H", when no
+    subcollection was requested) whenever gene_sets=NULL (fetched from
+    MSigDB). Previously this never happened on this path: KERAUNOS_gsea()'s
+    own collection-tagging only runs when ITS gene_sets arg is NULL, but
+    KERAUNOS_gsea_pseudobulk() always calls it with gene_sets already
+    populated (fetched once up front, reused per cluster) -- so every
+    pseudobulk GSEA result was missing `collection` entirely, and
+    TALARIA_export_gsea()'s "one dotplot per collection" logic silently fell
+    back to a single combined dotplot every time, for every collection
+    requested. Fixed by building the pathway->collection map once alongside
+    the shared gene_sets list and attaching it post-hoc per cluster, inside
+    KERAUNOS_gsea_pseudobulk() itself (KERAUNOS_gsea()'s own logic/signature
+    untouched). Supplying gene_sets directly (not NULL) still skips tagging,
+    same as before -- there's no collection to attribute a caller-supplied
+    list to. Found via Nico_midbrain wanting 5 separate dotplots (GO:BP/CC/MF,
+    Reactome, KEGG) per pseudobulk DE comparison.
 
 KERAUNOS_gsea_markers_pairwise(markers_result, cluster_pairs=NULL,
                                 stat=c("AUC","logFC.cohen","logFC.detected"),

@@ -2,7 +2,7 @@
 % Please edit documentation in R/pyri_preprocessing.R
 \name{PYRI_tune_hvg}
 \alias{PYRI_tune_hvg}
-\title{Sweep HVG count to find a data-driven optimum}
+\title{Sweep HVG count across a candidate range}
 \usage{
 PYRI_tune_hvg(
   sce,
@@ -48,7 +48,6 @@ A \code{pyri_hvg_sweep} list with:
 \item{\code{results}}{Data frame: \code{n_hvgs}, \code{cum_var},
 \code{mean_bio_var}.}
 \item{\code{plot}}{Two-panel ggplot (cum var + mean bio var vs n_hvgs).}
-\item{\code{best_n_hvgs}}{Suggested HVG count (elbow in cum_var).}
 \item{\code{params}}{Sweep parameters.}
 }
 }
@@ -62,14 +61,15 @@ gene set on two complementary metrics:
 gene-expression variance captured by the top \code{n_pcs} principal
 components computed from the selected HVGs.  Increasing \code{n_hvgs}
 initially raises this sharply, then flattens as noise genes dilute the
-signal.  The elbow of this curve (detected via the kneedle method) is
-used as the suggested optimum.
+signal.
 \item \strong{Mean biological variance} — the mean of the scran biological
 variance component across selected genes.  This falls monotonically as
-lower-variance genes enter the set and serves as a sanity check: the
-suggested \code{n_hvgs} should lie in the region where mean bio variance
-is still meaningfully above zero.
+lower-variance genes enter the set.
 }
+
+No automatic "best" value is suggested — a single-metric elbow on a short
+curve collapses a judgment call into one number. Inspect
+\code{results}/\code{plot} and choose \code{n_hvgs} directly.
 
 The mean-variance model is fitted \strong{once} across all genes; the sweep
 only changes the cutoff on the pre-ranked list, so runtime is dominated by

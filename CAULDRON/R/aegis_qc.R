@@ -344,6 +344,105 @@ AEGIS_filter_cells <- function(sce,
 }
 
 
+#' Check embedding components against technical/metadata covariates
+#'
+#' Fits \code{component ~ covariate} for every combination of the first
+#' \code{n_dims} dimensions of a \code{reducedDim} (typically PCA) and every
+#' column named in \code{covariates}, reporting the resulting \eqn{R^2}. This
+#' is a QC check on the embedding itself — a dimensionality reduction that is
+#' substantially driven by a technical covariate (e.g. \code{detected} genes,
+#' \code{sum} counts) rather than genuine biology can distort everything
+#' downstream of it (clustering, annotation), and that entanglement is not
+#' visible from the embedding plot alone.
+#'
+#' Both continuous (numeric) and categorical (character/factor — e.g.
+#' \code{sample_id}, \code{cluster}) covariates are supported through the
+#' same \eqn{R^2} metric: for a numeric covariate this is simply squared
+#' Pearson correlation; for a categorical one it is the standard ANOVA
+#' \eqn{R^2}. This lets mixed covariate types be screened in one call rather
+#' than needing separate numeric/categorical code paths.
+#'
+#' Flagging is reporting only — no automatic action is taken on an elevated
+#' \eqn{R^2}. If one is found and judged to be a genuine technical artefact
+#' rather than real biology that happens to correlate with it, the usual next
+#' step is \code{\link{PYRI_regress_covariates}} followed by re-running
+#' \code{\link{TALOS_run_pca}} (and everything downstream of it).
+#'
+#' @param sce A \code{SingleCellExperiment} with a \code{reducedDim} present.
+#' @param covariates Character vector. \code{colData} column names to test.
+#' @param dimred Character. \code{reducedDim} to check. Default \code{"PCA"}.
+#' @param n_dims Integer. Number of leading dimensions to test. Default
+#'   \code{10L}.
+#' @param flag_threshold Numeric. \eqn{R^2} above which a component/covariate
+#'   pair is called out in the console summary. Default \code{0.3}. Purely
+#'   for the printed summary — does not affect the returned matrix.
+#' @param verbose Logical. Print a summary. Default \code{TRUE}.
+#'
+#' @return A list:
+#'   \describe{
+#'     \item{r_squared}{Numeric matrix, dimensions (rows) \eqn{\times}
+#'       covariates (columns).}
+#'     \item{dimred}{The \code{reducedDim} name used.}
+#'     \item{n_dims}{Number of dimensions tested.}
+#'     \item{covariates}{The covariate names tested.}
+#'   }
+#'   Pass directly to \code{\link{ASPIS_plot_embedding_covariates}}.
+#' @export
+AEGIS_check_embedding_covariates <- function(sce,
+                                              covariates,
+                                              dimred         = "PCA",
+                                              n_dims         = 10L,
+                                              flag_threshold = 0.3,
+                                              verbose        = TRUE) {
+
+  if (!dimred %in% reducedDimNames(sce))
+    stop("'", dimred, "' not found in reducedDims(sce). Available: ",
+         paste(reducedDimNames(sce), collapse = ", "), call. = FALSE)
+
+  missing_vars <- setdiff(covariates, names(colData(sce)))
+  if (length(missing_vars) > 0L)
+    stop("Covariate(s) not found in colData(sce): ",
+         paste(missing_vars, collapse = ", "), call. = FALSE)
+
+  embedding <- reducedDim(sce, dimred)
+  n_dims    <- min(as.integer(n_dims), ncol(embedding))
+  dim_names <- paste0(dimred, seq_len(n_dims))
+
+  r2 <- matrix(NA_real_, nrow = n_dims, ncol = length(covariates),
+               dimnames = list(dim_names, covariates))
+
+  for (cv in covariates) {
+    x <- colData(sce)[[cv]]
+    if (is.character(x)) x <- factor(x)
+    for (i in seq_len(n_dims)) {
+      fit      <- stats::lm(embedding[, i] ~ x)
+      r2[i, cv] <- summary(fit)$r.squared
+    }
+  }
+
+  if (isTRUE(verbose)) {
+    bar <- strrep("─", 56)
+    cat("── AEGIS: Embedding × covariate check (", dimred, ") ", bar, "\n", sep = "")
+    flagged <- which(r2 > flag_threshold, arr.ind = TRUE)
+    if (nrow(flagged) > 0L) {
+      cat(sprintf("  Elevated R² (> %.2f) -- inspect before trusting the embedding:\n",
+                   flag_threshold))
+      for (k in seq_len(nrow(flagged))) {
+        i <- flagged[k, 1]; j <- flagged[k, 2]
+        cat(sprintf("    %-8s x %-20s: R² = %.3f\n",
+                     rownames(r2)[i], colnames(r2)[j], r2[i, j]))
+      }
+    } else {
+      cat(sprintf("  No covariate exceeds R² = %.2f on any of the first %d %s dimensions.\n",
+                   flag_threshold, n_dims, dimred))
+    }
+    cat(bar, "\n", sep = "")
+  }
+
+  list(r_squared = r2, dimred = dimred, n_dims = n_dims, covariates = covariates)
+}
+
+
 # ── Internal helpers ──────────────────────────────────────────────────────────
 
 .aegis_resolve_assay <- function(sce, assay_name) {

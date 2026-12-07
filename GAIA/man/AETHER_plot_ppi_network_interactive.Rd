@@ -14,6 +14,7 @@ AETHER_plot_ppi_network_interactive(
   physics = TRUE,
   layout = "layout_with_fr",
   group_labels = NULL,
+  extra_tooltip = NULL,
   title = NULL,
   save_html = NULL,
   seed = 42
@@ -51,6 +52,17 @@ static \code{group_labels} for that). Only applies when \code{color_by}
 produces a discrete grouping — ignored with a warning otherwise.
 Default: NULL.}
 
+\item{extra_tooltip}{Named list of named vectors. Each list element adds
+one extra line to every matching node's hover tooltip, labeled with
+the list element's name (e.g. \code{list(log2FC = fc_vec, padj = padj_vec)}
+adds "log2FC: ..." and "padj: ..." lines). Each vector must itself be
+named by node (gene/protein) name, the same way \code{color_by}/
+\code{size_by} are matched — nodes missing from a vector show "NA" for
+that field rather than being dropped. Numeric values are formatted with
+\code{formatC(..., format = "g", digits = 3)} (compact, and readable for
+both ordinary values and small p-values); non-numeric vectors are shown
+as-is. Default: NULL.}
+
 \item{title}{Character. Plot title. Default: NULL.}
 
 \item{save_html}{Character. Path to save as standalone HTML file. Default: NULL.}
@@ -72,6 +84,12 @@ AETHER_plot_ppi_network_interactive(graph, color_by = "degree")
 
 # Save to HTML
 AETHER_plot_ppi_network_interactive(graph, save_html = "network.html")
+
+# Color by log2FC, with log2FC + padj on hover
+fc <- c(TP53 = 2.1, BRCA1 = -1.5, EGFR = 0.3, MYC = 3.2)
+padj <- c(TP53 = 0.001, BRCA1 = 0.04, EGFR = 0.6, MYC = 0.0002)
+AETHER_plot_ppi_network_interactive(graph, color_by = fc,
+                                     extra_tooltip = list(log2FC = fc, padj = padj))
 
 # Show cluster + top enriched term in each node's tooltip
 top_terms <- c(C1 = "immune response", C2 = "coagulation cascade")

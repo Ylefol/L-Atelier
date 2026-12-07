@@ -59,8 +59,13 @@
 #' \code{value}) summarising the key choices made during the analysis —
 #' \code{n_hvgs}, \code{n_pcs_used}, \code{k}, \code{clustering_method},
 #' \code{resolution}, \code{n_neighbors}, \code{min_dist}, and
-#' \code{perplexity}.  Values are populated from sweep objects where provided;
-#' parameters whose sweep was not run are recorded as \code{NA}.
+#' \code{perplexity}.  Each value is the parameter actually applied to
+#' \code{sce}, recorded in \code{metadata(sce)} by
+#' \code{\link{TALOS_build_graph}}, \code{\link{TALOS_cluster}},
+#' \code{\link{TALOS_run_umap}}, and \code{\link{TALOS_run_tsne}} — never a
+#' sweep's own recommendation (the \code{TALOS_tune_*}/\code{PYRI_tune_hvg}
+#' functions no longer compute one; see their docs). Parameters never applied
+#' are recorded as \code{NA}.
 #'
 #' @param sce A \code{SingleCellExperiment} object — the main analysis object.
 #'   The function inspects its state (assays, reducedDims, colData, metadata)
@@ -208,28 +213,29 @@ TALARIA_export_first_steps <- function(sce,
     cat("  Warning: cell_metadata: ", conditionMessage(e), "\n", sep = ""))
 
   # Analysis parameter summary
+  #
+  # Always the parameter actually applied to `sce` (recorded in
+  # metadata(sce) by TALOS_build_graph/TALOS_cluster/TALOS_run_umap/
+  # TALOS_run_tsne) -- never a sweep's own recommendation. The sweep
+  # functions no longer compute one (2026-12-01): a single-metric elbow on a
+  # short curve collapsed a judgment call into one number and was, in
+  # practice, always overridden by hand anyway.
   tryCatch({
+    .as_param <- function(applied) if (!is.null(applied)) as.character(applied) else NA_character_
+
     params_df <- data.frame(
       parameter = c("n_hvgs", "n_pcs_used", "k",
                     "clustering_method", "resolution",
                     "n_neighbors", "min_dist", "perplexity"),
-      value = c(
-        if (has_hvgs)
-          as.character(length(metadata(sce)$hvg))                      else NA_character_,
-        if (!is.null(pc_sweep))
-          as.character(pc_sweep$best_n_pcs)                            else NA_character_,
-        if (!is.null(k_sweep))
-          as.character(k_sweep$best_k)                                 else NA_character_,
-        if (!is.null(resolution_sweep))
-          as.character(resolution_sweep$best_params$method)            else NA_character_,
-        if (!is.null(resolution_sweep))
-          as.character(resolution_sweep$best_params$resolution)        else NA_character_,
-        if (!is.null(umap_sweep))
-          as.character(umap_sweep$best_params$n_neighbors)             else NA_character_,
-        if (!is.null(umap_sweep))
-          as.character(umap_sweep$best_params$min_dist)                else NA_character_,
-        if (!is.null(tsne_sweep))
-          as.character(tsne_sweep$best_params$perplexity)              else NA_character_
+      value     = c(
+        .as_param(if (has_hvgs) length(metadata(sce)$hvg) else NULL),
+        .as_param(metadata(sce)$snn_n_pcs),
+        .as_param(metadata(sce)$snn_k),
+        .as_param(metadata(sce)$cluster_method),
+        .as_param(metadata(sce)$cluster_resolution),
+        .as_param(metadata(sce)$umap_n_neighbors),
+        .as_param(metadata(sce)$umap_min_dist),
+        .as_param(metadata(sce)$tsne_perplexity)
       ),
       stringsAsFactors = FALSE
     )
@@ -503,99 +509,14 @@ TALARIA_export_first_steps <- function(sce,
 }
 
 
-# GSEA dotplot.  df: fgsea results (pathway, NES, padj, size).
-# Top n_each enriched (NES > 0) and n_each depleted (NES < 0) by padj.
-.talaria_gsea_dotplot <- function(df, top_n = 20, title = "GSEA") {
-
-  df <- df[!is.na(df$padj) & !is.na(df$NES), , drop = FALSE]
-  if (nrow(df) == 0L) return(NULL)
-
-  n_each  <- ceiling(top_n / 2)
-  pos_df  <- df[df$NES > 0, , drop = FALSE]
-  neg_df  <- df[df$NES < 0, , drop = FALSE]
-  pos_top <- head(pos_df[order(pos_df$padj), ], n_each)
-  neg_top <- head(neg_df[order(neg_df$padj), ], n_each)
-  plot_df <- rbind(pos_top, neg_top)
-
-  if (nrow(plot_df) == 0L) return(NULL)
-
-  plot_df$label <- ifelse(
-    nchar(plot_df$pathway) > 55,
-    paste0(substr(plot_df$pathway, 1L, 52L), "\u2026"),
-    plot_df$pathway
-  )
-  plot_df       <- plot_df[order(plot_df$NES), , drop = FALSE]
-  plot_df$label <- factor(plot_df$label, levels = unique(plot_df$label))
-
-  ggplot2::ggplot(plot_df,
-                  ggplot2::aes(x = NES, y = label,
-                               size = size, colour = -log10(padj))) +
-    ggplot2::geom_point() +
-    ggplot2::geom_vline(xintercept = 0, linetype = "dashed",
-                        colour = "grey50", linewidth = 0.5) +
-    ggplot2::scale_colour_gradient(low = "#deebf7", high = "#08519c",
-                                    name = "-log10(padj)") +
-    ggplot2::scale_size_continuous(name  = "Gene set\noverlap",
-                                    range = c(2, 8)) +
-    ggplot2::labs(
-      title    = title,
-      subtitle = paste0("Top ", nrow(pos_top), " enriched / ",
-                        nrow(neg_top), " depleted (by padj)"),
-      x = "NES", y = NULL
-    ) +
-    KHALKOS_theme_cauldron() +
-    ggplot2::theme(axis.text.y = ggplot2::element_text(size = 10))
-}
-
-
-# ORA dotplot.  df: gprofiler2 results (term_name, p_value, intersection_size,
-# term_size, query_size, effective_domain_size, source).
-# Top top_n terms distributed across sources, ordered by fold enrichment.
-# low_colour/high_colour set the -log10(p-value) gradient -- used to give the
-# "up" and "down" panels distinct colour families when combined side by side.
-.talaria_ora_dotplot <- function(df, top_n = 20, title = "ORA",
-                                  low_colour = "#fee5d9", high_colour = "#a50f15") {
-
-  if (nrow(df) == 0L) return(NULL)
-
-  df$fold_enrichment <- (df$intersection_size / df$query_size) /
-                        (df$term_size / df$effective_domain_size)
-  df$fold_enrichment[!is.finite(df$fold_enrichment)] <- NA_real_
-
-  n_sources   <- length(unique(df$source))
-  top_per_src <- max(2L, ceiling(top_n / n_sources))
-
-  plot_df <- do.call(rbind, lapply(split(df, df$source), function(sub) {
-    head(sub[order(sub$p_value), ], top_per_src)
-  }))
-  rownames(plot_df) <- NULL
-
-  plot_df$label <- ifelse(
-    nchar(plot_df$term_name) > 55,
-    paste0(substr(plot_df$term_name, 1L, 52L), "\u2026"),
-    plot_df$term_name
-  )
-  plot_df       <- plot_df[order(plot_df$source,
-                                  plot_df$fold_enrichment), , drop = FALSE]
-  plot_df$label <- factor(plot_df$label, levels = unique(plot_df$label))
-
-  ggplot2::ggplot(plot_df,
-                  ggplot2::aes(x = fold_enrichment, y = label,
-                               size = intersection_size,
-                               colour = -log10(p_value))) +
-    ggplot2::geom_point() +
-    ggplot2::facet_grid(source ~ ., scales = "free_y", space = "free_y") +
-    ggplot2::scale_colour_gradient(low = low_colour, high = high_colour,
-                                    name = "-log10(p-value)") +
-    ggplot2::scale_size_continuous(name  = "Intersection\nsize",
-                                    range = c(2, 8)) +
-    ggplot2::labs(title = title, x = "Fold Enrichment", y = NULL) +
-    KHALKOS_theme_cauldron() +
-    ggplot2::theme(
-      axis.text.y  = ggplot2::element_text(size = 10),
-      strip.text.y = ggplot2::element_text(angle = 0, hjust = 0)
-    )
-}
+# GSEA/ORA dotplots moved to ASPIS (R/aspis_enrichment.R) 2026-12-02 as
+# public ASPIS_plot_gsea_dotplot()/ASPIS_plot_ora_dotplot() functions --
+# TALARIA_export_gsea()/TALARIA_export_ora() below call those directly
+# rather than duplicating drawing logic as private helpers here. Per the
+# project's module split, drawing belongs in ASPIS (Visualization); TALARIA
+# is I/O/export only. This also means a user can call ASPIS_plot_gsea_dotplot()/
+# ASPIS_plot_ora_dotplot() directly to remake or tweak a single plot without
+# re-running the full export.
 
 
 # GSEA enrichment (running score) plot for a single pathway.
@@ -778,6 +699,11 @@ TALARIA_export_de <- function(de_result,
 #' \code{\link[CAULDRON]{KERAUNOS_gsea}} or
 #' \code{\link[CAULDRON]{KERAUNOS_gsea_pseudobulk}}).
 #'
+#' Dotplots here are generated via \code{\link{ASPIS_plot_gsea_dotplot}} --
+#' call that function directly on \code{result} (or
+#' \code{result$results[["<cluster>"]]} for a \code{keraunos_gsea_multi}
+#' object) to remake or tweak a single plot without re-running this export.
+#'
 #' @param result A \code{keraunos_gsea} or \code{keraunos_gsea_multi} object.
 #' @param output_dir Character. Directory to write into (created if absent).
 #' @param prefix Character. Filename prefix. Default \code{"gsea"}.
@@ -798,6 +724,19 @@ TALARIA_export_de <- function(de_result,
 #' @param plot_height Numeric. PNG height for dotplots in inches. Default \code{6}.
 #' @param enrich_plot_height Numeric. PNG height for enrichment score plots.
 #'   Default \code{4}.
+#' @param font_size Numeric. Base font size for dotplot pathway labels; title
+#'   and subtitle sizes scale off it (\code{font_size + 4} /
+#'   \code{font_size + 1}). Lower it for dotplots with many rows (e.g.
+#'   GO:BP, which tends to have long, numerous pathway names) or raise it for
+#'   short lists. Default \code{8} (matches GAIA's
+#'   \code{AETHER_plot_gsea_dotplot()}).
+#' @param max_label_length Integer. Pathway names longer than this are
+#'   word-wrapped onto multiple lines (never truncated with "..."). MSigDB
+#'   names have no spaces, so "_" is treated as the break point, the same
+#'   way a space would be. Default \code{55}.
+#' @param title_wrap_width Integer. Character width at which the plot title
+#'   is word-wrapped onto multiple lines instead of running outside the
+#'   plot's bounds. Default \code{60}.
 #' @param verbose Logical. Print a summary. Default \code{TRUE}.
 #'
 #' @return Invisibly, a character vector of file paths written.
@@ -811,6 +750,9 @@ TALARIA_export_gsea <- function(result,
                                  plot_width         = 8,
                                  plot_height        = 6,
                                  enrich_plot_height = 4,
+                                 font_size          = 8,
+                                 max_label_length   = 55,
+                                 title_wrap_width   = 60,
                                  verbose            = TRUE) {
 
   if (!inherits(result, c("keraunos_gsea", "keraunos_gsea_multi")))
@@ -846,13 +788,12 @@ TALARIA_export_gsea <- function(result,
       collections <- unique(cl_result$results$collection[
         !is.na(cl_result$results$collection)])
       for (col in collections) {
-        col_df <- cl_result$results[
-          !is.na(cl_result$results$collection) &
-          cl_result$results$collection == col, , drop = FALSE]
-        p_dot <- .talaria_gsea_dotplot(
-          col_df, top_n = as.integer(top_n),
+        p_dot <- ASPIS_plot_gsea_dotplot(
+          cl_result, collection = col, top_n = as.integer(top_n),
           title = paste0("GSEA \u2014 ", gsub("_", " ", cl_label),
-                         " \u2014 ", col)
+                         " \u2014 ", col),
+          font_size = font_size, max_label_length = max_label_length,
+          title_wrap_width = title_wrap_width
         )
         if (!is.null(p_dot))
           save_plot(p_dot,
@@ -861,9 +802,11 @@ TALARIA_export_gsea <- function(result,
                                      clean(col), ".png")))
       }
     } else if (isTRUE(make_dotplots)) {
-      p_dot <- .talaria_gsea_dotplot(
-        cl_result$results, top_n = as.integer(top_n),
-        title = paste0("GSEA \u2014 ", gsub("_", " ", cl_label))
+      p_dot <- ASPIS_plot_gsea_dotplot(
+        cl_result, collection = NULL, top_n = as.integer(top_n),
+        title = paste0("GSEA \u2014 ", gsub("_", " ", cl_label)),
+        font_size = font_size, max_label_length = max_label_length,
+        title_wrap_width = title_wrap_width
       )
       if (!is.null(p_dot))
         save_plot(p_dot,
@@ -940,6 +883,12 @@ TALARIA_export_gsea <- function(result,
 #' fold-enrichment axis and significance colour gradient (red for up, blue
 #' for down) rather than a shared scale.
 #'
+#' Dotplots here are generated via \code{\link{ASPIS_plot_ora_dotplot}} --
+#' call that function directly on \code{result} (or
+#' \code{result$results[["<cluster>"]]$up}/\code{$down} for a
+#' \code{keraunos_ora_multi} object) to remake or tweak a single plot
+#' without re-running this export.
+#'
 #' @param result A \code{keraunos_ora} or \code{keraunos_ora_multi} object.
 #' @param output_dir Character. Directory to write into (created if absent).
 #' @param prefix Character. Filename prefix. Default \code{"ora"}.
@@ -948,18 +897,30 @@ TALARIA_export_gsea <- function(result,
 #'   sources. Default \code{20L}.
 #' @param plot_width Numeric. PNG width in inches. Default \code{8}.
 #' @param plot_height Numeric. PNG height in inches. Default \code{7}.
+#' @param font_size Numeric. Base font size for dotplot term labels; the
+#'   title size scales off it (\code{font_size + 4}). Lower it for dotplots
+#'   with many rows/sources or raise it for short lists. Default \code{8}.
+#' @param max_label_length Integer. Term names longer than this are
+#'   word-wrapped onto multiple lines (never truncated with "..."). Default
+#'   \code{55}.
+#' @param title_wrap_width Integer. Character width at which the plot title
+#'   is word-wrapped onto multiple lines instead of running outside the
+#'   plot's bounds. Default \code{60}.
 #' @param verbose Logical. Print a summary. Default \code{TRUE}.
 #'
 #' @return Invisibly, a character vector of file paths written.
 #' @export
 TALARIA_export_ora <- function(result,
                                 output_dir,
-                                prefix      = "ora",
-                                plots       = TRUE,
-                                top_n       = 20L,
-                                plot_width  = 8,
-                                plot_height = 7,
-                                verbose     = TRUE) {
+                                prefix            = "ora",
+                                plots             = TRUE,
+                                top_n             = 20L,
+                                plot_width        = 8,
+                                plot_height       = 7,
+                                font_size         = 8,
+                                max_label_length  = 55,
+                                title_wrap_width  = 60,
+                                verbose           = TRUE) {
 
   if (!inherits(result, c("keraunos_ora", "keraunos_ora_multi")))
     stop("'result' must be a keraunos_ora or keraunos_ora_multi object.",
@@ -982,9 +943,11 @@ TALARIA_export_ora <- function(result,
     saved <<- c(saved, csv_path)
 
     if (isTRUE(plots) && nrow(ora_obj$significant) > 0L) {
-      p_dot <- .talaria_ora_dotplot(
-        ora_obj$significant, top_n = as.integer(top_n),
-        title = paste0("ORA \u2014 ", gsub("_", " ", label))
+      p_dot <- ASPIS_plot_ora_dotplot(
+        ora_obj, top_n = as.integer(top_n),
+        title = paste0("ORA \u2014 ", gsub("_", " ", label)),
+        font_size = font_size, max_label_length = max_label_length,
+        title_wrap_width = title_wrap_width
       )
       if (!is.null(p_dot))
         save_plot(p_dot,
@@ -1032,17 +995,21 @@ TALARIA_export_ora <- function(result,
       # each keeping its own fold-enrichment axis and colour scale.
       if (isTRUE(plots)) {
         p_up <- if (!is.null(up_obj) && nrow(up_obj$significant) > 0L)
-          .talaria_ora_dotplot(
-            up_obj$significant, top_n = as.integer(top_n),
+          ASPIS_plot_ora_dotplot(
+            up_obj, top_n = as.integer(top_n),
             title = paste0("ORA \u2014 ", gsub("_", " ", cl_label), " \u2014 up"),
-            low_colour = "#fee5d9", high_colour = "#a50f15"
+            low_colour = "#fee5d9", high_colour = "#a50f15",
+            font_size = font_size, max_label_length = max_label_length,
+            title_wrap_width = title_wrap_width
           )
 
         p_down <- if (!is.null(down_obj) && nrow(down_obj$significant) > 0L)
-          .talaria_ora_dotplot(
-            down_obj$significant, top_n = as.integer(top_n),
+          ASPIS_plot_ora_dotplot(
+            down_obj, top_n = as.integer(top_n),
             title = paste0("ORA \u2014 ", gsub("_", " ", cl_label), " \u2014 down"),
-            low_colour = "#eff3ff", high_colour = "#08519c"
+            low_colour = "#eff3ff", high_colour = "#08519c",
+            font_size = font_size, max_label_length = max_label_length,
+            title_wrap_width = title_wrap_width
           )
 
         panels <- Filter(Negate(is.null), list(p_up, p_down))

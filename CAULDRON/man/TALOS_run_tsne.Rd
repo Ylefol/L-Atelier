@@ -30,7 +30,11 @@ of effective nearest neighbours.  Typical range 5–50. Default \code{30}.}
 \item{verbose}{Logical. Print a summary. Default \code{TRUE}.}
 }
 \value{
-SCE with \code{reducedDims(sce)[["tSNE"]]} populated.
+SCE with \code{reducedDims(sce)[["tSNE"]]} populated. The actually
+applied \code{perplexity} is also recorded in
+\code{metadata(sce)$tsne_perplexity}, so downstream reporting (e.g.
+\code{\link{TALARIA_export_first_steps}}) can reflect what was really
+used rather than a sweep's recommendation.
 }
 \description{
 Computes a 2-dimensional tSNE embedding from the PCA reduced dimensions.

@@ -10,6 +10,7 @@ TALOS_run_pca(
   use_hvg = TRUE,
   assay_name = "logcounts",
   scale = FALSE,
+  regress_vars = NULL,
   verbose = TRUE
 )
 }
@@ -27,6 +28,21 @@ are not found.}
 
 \item{scale}{Logical. Scale genes to unit variance before PCA.
 Default \code{FALSE}.}
+
+\item{regress_vars}{Character vector. \code{colData} covariate(s) to
+regress out of \code{assay_name} before computing PCA (e.g. \code{c(
+"detected", "sum")} if \code{\link{AEGIS_check_embedding_covariates}}
+flagged one of them). \code{NULL} (default) runs PCA directly on
+\code{assay_name}, unchanged from before this parameter existed.
+When set, this delegates to \code{\link{PYRI_regress_covariates}}
+internally (same \code{use_hvg} restriction, since that is the gene set
+actually used below) and writes only \code{reducedDim(sce, "PCA")} onto
+the full, same-dimension \code{sce} you passed in — the intermediate
+regressed assay and any gene subsetting stay internal to this call and
+are never returned, so there is nothing to copy back or juggle: just
+call \code{TALOS_run_pca(sce)}, inspect the result with
+\code{AEGIS_check_embedding_covariates()}, and if something is flagged,
+call \code{TALOS_run_pca(sce, regress_vars = ...)} again.}
 
 \item{verbose}{Logical. Print a summary. Default \code{TRUE}.}
 }

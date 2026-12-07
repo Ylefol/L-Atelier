@@ -1,7 +1,7 @@
 ================================================================================
 PANDORA STATUS - Cell Type Annotation
 ================================================================================
-Last Updated: 2026-11-27
+Last Updated: 2026-12-03
 
 ================================================================================
 IMPLEMENTED FUNCTIONS
@@ -134,7 +134,7 @@ PANDORA_celltypist_markers(cell_types, model, top_n=10, only_positive=TRUE,
   - Verified against Mouse_Whole_Brain.pkl: "061 STR D1 Gaba" -> Drd1, Pdyn;
     "062 STR D2 Gaba" -> Drd2, Adora2a, Penk -- matches established striatal
     D1/D2 medium spiny neuron marker literature
-  - Runs via basilisk (same cauldron_celltypist_2 env as the other two
+  - Runs via basilisk (same cauldron_celltypist_3 env as the other two
     PANDORA_*_celltypist* functions)
   - Returns named list, cell type -> character vector of driving genes
 
@@ -177,14 +177,15 @@ DEPENDENCIES / NOTES
 - basilisk (Imports): isolated Python environment management for CellTypist
   Install: BiocManager::install("basilisk")
   First use creates a conda env (~2-3 min); all subsequent calls instant
-  Python env: Python 3.11 + libexpat==2.6.1 + celltypist==1.6.3 + scanpy==1.11.1 +
-    anndata==0.11.4
-  libexpat pinned to match system libexpat1 (Ubuntu 2.6.1-2ubuntu0.4) -- avoids
-    "undefined symbol: XML_SetAllocTrackerActivationThreshold" from pyexpat.so
-    when a forked basilisk child inherits an already-loaded system libexpat
-    (e.g. via xml2/XML) instead of the env's own newer copy. Same fix as
-    .cauldron_scvi_env in basilisk.R.
-  Version suffix in env name (cauldron_celltypist_2): increment on pin updates
+  Python env: Python 3.11 + celltypist==1.6.3 + scanpy==1.11.1 + anndata==0.11.4
+  libexpat==2.6.1 pin removed 2026-12-03: basilisk 1.26.0 dropped its conda
+    backend (setupBasiliskEnv() now installs everything via
+    reticulate::virtualenv_create(), a plain pip venv), and libexpat was never
+    a PyPI package, so pip could never resolve it -- env creation failed
+    outright. The pin's original purpose (avoiding a forked-child-process
+    SONAME conflict with the R session's system libexpat, via xml2/XML) was
+    conda-specific; see .cauldron_celltypist_env's comment in basilisk.R.
+  Version suffix in env name (cauldron_celltypist_3): increment on pin updates
 - celldex (Suggests): celldex reference dataset retrieval (shorthand strings)
   Install: BiocManager::install("celldex")
 - readxl (Suggests): reading bundled ScTypeDB_full.xlsx

@@ -1,7 +1,7 @@
 ================================================================================
 TRIPODES STATUS - Trajectory & Pseudotime Analysis
 ================================================================================
-Last Updated: 2026-03-16 (session 2)
+Last Updated: 2026-12-03
 
 ================================================================================
 IMPLEMENTED FUNCTIONS
@@ -40,8 +40,11 @@ TRIPODES_run_velocity(sce, spliced_assay="spliced", unspliced_assay="unspliced",
   - NO velociraptor dependency — scVelo called directly via basilisk
   - Basilisk env: .cauldron_scvelo_env (Python 3.12, scvelo==0.3.3, numpy==2.2.5,
     scanpy==1.11.1, anndata==0.11.4, scipy==1.15.2, matplotlib==3.10.1,
-    legacy-api-wrap==1.4.1)
-  - All three modes confirmed working: deterministic (default), stochastic, dynamical
+    pynndescent==0.6.0, legacy-api-wrap==1.4.1)
+  - All three modes previously confirmed working: deterministic (default),
+    stochastic, dynamical. BROKE 2026-12-03 after basilisk's conda->pip
+    migration forced a from-scratch rebuild (see cauldron_scvelo_6 note below)
+    -- re-confirm all three modes once pynndescent==0.6.0 pin is tested
   - use_dimred="PCA": PCA coords passed to Python so scVelo neighbour graph is
     consistent with UMAP embedding; n_pcs auto-capped to available components
   - Warns (does not error) if TRIPODES_assess_splicing not yet run
@@ -182,14 +185,77 @@ ASPIS_plot_trajectory(sce, dimred=NULL, colour_by="monocle_pseudotime",
 ================================================================================
 DEPENDENCIES / NOTES
 ================================================================================
-- scVelo: CAULDRON-managed basilisk env (.cauldron_scvelo_env, cauldron_scvelo_4)
+- scVelo: CAULDRON-managed basilisk env (.cauldron_scvelo_env, cauldron_scvelo_6)
   Python logic in inst/python/scvelo_run.py (same pattern as CellTypist)
-  All three velocity modes work (stochastic fixed in scVelo 0.3.x)
+  All three velocity modes previously worked (stochastic fixed in scVelo 0.3.x)
   No velociraptor dependency
-  libexpat pinned to 2.6.1 (matches .cauldron_celltypist_env / .cauldron_scvi_env) --
-  fixes intermittent "undefined symbol: XML_SetAllocTrackerActivationThreshold" from
-  pyexpat, caused by the R session's system libexpat (via xml2/XML/libxml2) being
-  inherited by basilisk's forked Python child ahead of the env's own copy
+  libexpat==2.6.1 pin removed 2026-12-03: basilisk 1.26.0 dropped its conda
+  backend (setupBasiliskEnv() now installs everything via
+  reticulate::virtualenv_create(), a plain pip venv), and libexpat was never a
+  PyPI package, so pip could never resolve it -- env creation failed outright.
+  The pin's original purpose (avoiding a forked-child-process SONAME conflict
+  with the R session's system libexpat) was conda-specific; see
+  .cauldron_celltypist_env's comment in basilisk.R for the full history.
+  pynndescent==0.6.0 pin added 2026-12-03: the libexpat fix above let
+  cauldron_scvelo rebuild for the first time since March 2026 (new basilisk-
+  version-keyed cache path), and that rebuild broke sc.pp.neighbors() --
+  AttributeError: 'csr_array' object has no attribute 'getnnz' inside
+  scanpy's _ind_dist_shortcut, reproduced in both dynamical and stochastic
+  mode (the crash is in the shared neighbors() call, before the mode branch).
+  Diffed installed packages against the last known-working conda-built env
+  (cauldron_scvelo_4): every explicitly pinned top-level version matched
+  exactly; the only functionally-relevant difference was pynndescent (an
+  unpinned transitive dep of scanpy, used for approximate KNN graph
+  construction), which had drifted 0.6.0 -> 0.8.0 between the two builds.
+  Pinned back to 0.6.0 to reproduce the known-working combination. TESTED
+  2026-12-03: pin appeared NOT to fix it -- identical crash reported after
+  document()+install()+rerun. Deferred/parked at the time.
+  RESOLVED 2026-12-03 (later the same day, on resuming): root cause is
+  confirmed, and the earlier "pin didn't work" result was a false negative,
+  not a disproof. Confirmed mechanism: the csr_array/getnnz crash is
+  dataset-SIZE-dependent -- pynndescent (and therefore scanpy's
+  sc.pp.neighbors) only switches from brute-force/exact neighbor search to
+  its approximate NNDescent code path above a cell-count threshold; small
+  synthetic repros (~2,000 cells) never trigger it regardless of
+  pynndescent version, which is why early repro attempts looked clean.
+  At the real dataset's scale (18,046 cells), pynndescent 0.8.0's
+  approximate path returns a csr_array where scanpy's
+  _get_indices_distances_from_sparse_matrix()/_ind_dist_shortcut() expects
+  a classic csr_matrix (calls .getnnz(), which csr_array lacks);
+  pynndescent 0.6.0's equivalent path returns a csr_matrix and works fine.
+  Directly verified by copying the installed (broken, pynndescent 0.8.0)
+  cauldron_scvelo_5 basilisk env, downgrading only pynndescent to 0.6.0 in
+  that copy, and re-running the full real-scale pipeline end to end
+  (sc.pp.neighbors -> scv.pp.moments -> scv.tl.velocity(mode="stochastic")
+  -> scv.tl.velocity_graph) on synthetic data matched to the real cell/gene
+  count: all four steps completed cleanly, no crash, with the pin; the
+  unmodified copy (0.8.0) crashes at the same sc.pp.neighbors() call that
+  broke the real pipeline. So pynndescent==0.6.0 IS the fix.
+  Why the 2026-12-03 test looked like a failure: basilisk's cache is keyed
+  by envname, and the pynndescent pin was added in the same edit that
+  bumped envname cauldron_scvelo_5 -> cauldron_scvelo_6, so a genuinely
+  fresh env (with the pin actually applied) should have been built and
+  tested. But as of resuming, no cauldron_scvelo_6 directory has ever
+  existed under ~/.cache/R/basilisk/1.26.0/CAULDRON/0.1.0/ -- only
+  cauldron_scvelo_5 (pynndescent 0.8.0, pre-pin) is present. The most
+  likely explanation is that the document()+install() rebuild that was
+  tested did not actually pick up the renamed env for some reason (stale
+  install, or the rename hadn't propagated into the installed package
+  metadata basilisk read at runtime), so the test silently ran against the
+  old cauldron_scvelo_5 env rather than a fresh cauldron_scvelo_6 -- same
+  pynndescent 0.8.0, same crash, despite the source fix being correct.
+  pynndescent==0.6.0 pin and cauldron_scvelo_6 envname are both already in
+  place in basilisk.R (no further source change needed). Since
+  cauldron_scvelo_6 has never been built, the next document()+install()
+  will create it fresh and should pick up the pin correctly this time.
+  RECOMMENDED before an unattended/overnight run: after rebuilding, verify
+  the new env actually has pynndescent 0.6.0 before launching, e.g.:
+    ls ~/.cache/R/basilisk/1.26.0/CAULDRON/0.1.0/   # expect cauldron_scvelo_6
+    ~/.cache/R/basilisk/1.26.0/CAULDRON/0.1.0/cauldron_scvelo_6/bin/python3.12 \
+      -c "import pynndescent; print(pynndescent.__version__)"   # expect 0.6.0
+  If it ever shows 0.8.0 again (e.g. a future basilisk/pip resolver change
+  re-drifting the transitive pin), that confirms the same failure mode and
+  the pin needs re-asserting, not a new investigation from scratch.
 - monocle3 (Suggests, Step 5): BiocManager::install("cole-trapnell-lab/monocle3")
 - CytoTRACE v1 is pure R — no new dependency
 - RNA velocity requires spliced/unspliced count matrices generated at alignment

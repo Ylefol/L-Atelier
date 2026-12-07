@@ -1,7 +1,7 @@
 ================================================================================
 PYRI STATUS - Normalization & Preprocessing
 ================================================================================
-Last Updated: 2026-03-05
+Last Updated: 2026-12-03
 
 ================================================================================
 IMPLEMENTED FUNCTIONS
@@ -34,17 +34,65 @@ PYRI_select_hvg(sce, n_hvgs=2000, block_col=NULL, assay_name="logcounts",
 PYRI_tune_hvg(sce, n_hvgs_range=c(500,1000,2000,3000,5000,7500), n_pcs=20,
               scale=FALSE, block_col=NULL, assay_name="logcounts",
               seed=42, verbose=TRUE)
-  - Sweeps HVG counts to find a data-driven optimum
+  - Sweeps HVG counts across a candidate range
   - Fits mean-variance model ONCE for all genes; only the cutoff changes per step
   - BPCells-aware: same streaming path as PYRI_select_hvg
   - Metrics per n_hvgs:
-      cum_var      — cumulative % variance in top n_pcs PCs (main elbow metric)
-      mean_bio_var — mean scran biological variance of selected genes (sanity check)
-  - Elbow detection: kneedle method (max perpendicular distance from
-    line connecting first and last point of cum_var curve)
-  - Returns pyri_hvg_sweep: results df, 2-panel line plot, best_n_hvgs, params
+      cum_var      — cumulative % variance in top n_pcs PCs
+      mean_bio_var — mean scran biological variance of selected genes
+  - Returns pyri_hvg_sweep: results df, 2-panel line plot, params
+  - 2026-12-01: no longer computes/returns best_n_hvgs (elbow detection via
+    kneedle removed) or prints a "Suggested" line; the internal .pyri_elbow()
+    helper was deleted. Every real pipeline run checked in this project's
+    history overrode this kind of single-metric elbow suggestion by hand
+    anyway (see TALOS_STATUS.txt's matching note for TALOS_tune_pc/k/
+    resolution/umap/tsne, removed in the same pass) — inspect
+    results/plot and choose n_hvgs directly.
   - print.pyri_hvg_sweep() gives tidy console summary
   - Recommended before committing to n_hvgs in PYRI_select_hvg()
+
+PYRI_regress_covariates(sce, vars, assay_name="logcounts", new_assay_name=NULL,
+                         use_hvg=TRUE, verbose=TRUE)
+  - Regresses one or more colData covariates out of an assay via
+    limma::removeBatchEffect(), writing residuals to a new assay
+    (default: "<assay_name>_regressed")
+  - vars: numeric and categorical (character/factor) columns supported in
+    the same call — model.matrix() dummy-encodes categorical columns
+    alongside numeric ones into one design matrix passed as `covariates=`
+  - Dense-coerces BPCells IterableMatrix and sparseMatrix input (with a
+    warning for the former) — limma::removeBatchEffect requires a plain
+    matrix
+  - 2026-12-03: added to let a technical covariate found by
+    AEGIS_check_embedding_covariates() (e.g. detected genes driving a PC,
+    as happened on Nico_midbrain's third-attempt clustering — PC2 vs
+    detected genes R²=0.76) be removed before re-running TALOS_run_pca.
+    Removes any real biology correlated with the covariate too, not just
+    the artefact — confirm the covariate is substantially technical first,
+    and compare before/after rather than assuming the regressed version is
+    automatically better.
+  - 2026-12-03 (same day, follow-up #1): use_hvg=TRUE added after the user
+    reported a significant RAM spike + a much larger stored object when
+    run on the full logcounts assay (~43k genes). Regression residuals are
+    essentially never exactly zero, so the output is dense regardless of
+    input sparsity — re-sparsing would not help (no zero structure left to
+    exploit, and a mostly-nonzero matrix costs MORE in sparse format).
+    TALOS_run_pca only ever uses metadata(sce)$hvg (~2k genes) anyway, so
+    use_hvg=TRUE now subsets to that set BEFORE densifying/regressing and
+    returns an HVG-only SCE (fewer rows than input — NOT a same-dimension
+    drop-in).
+  - 2026-12-03 (same day, follow-up #2): the user flagged the resulting
+    manual copy-reducedDim-back pattern as too awkward for day-to-day
+    script use. Rather than ask callers to juggle a side SCE, TALOS_run_pca
+    gained its own regress_vars parameter (see TALOS_STATUS.txt) that
+    calls this function internally and keeps the side object hidden —
+    that is now the recommended entry point for the PCA use case.
+    PYRI_regress_covariates() itself is unchanged by this and remains
+    useful standalone (e.g. if the regressed assay is needed for something
+    other than feeding TALOS_run_pca), but its own roxygen now points
+    callers at TALOS_run_pca(regress_vars=...) first.
+  - Intended pipeline position: PYRI_normalize → ... →
+    TALOS_run_pca(sce) → AEGIS_check_embedding_covariates (flag) →
+    TALOS_run_pca(sce, regress_vars = flagged_covariates)
 
 ================================================================================
 IN PROGRESS
@@ -64,6 +112,7 @@ DEPENDENCIES / NOTES
 ================================================================================
 - scater (Imports): logNormCounts, librarySizeFactors
 - scran (Imports): quickCluster, computeSumFactors, modelGeneVar, getTopHVGs, fitTrendVar
+- limma (Imports): removeBatchEffect — used by PYRI_regress_covariates()
 - BiocGenerics (Imports): sizeFactors, t (for BPCells transpose)
 - irlba (Suggests): used by PYRI_tune_hvg for lightweight sweep PCA
 - Normalization must precede HVG selection and all downstream TALOS steps

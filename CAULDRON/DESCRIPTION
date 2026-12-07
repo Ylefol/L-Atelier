@@ -30,6 +30,7 @@ Imports:
     scran,
     scater,
     scuttle,
+    limma,
     BiocNeighbors,
     scDblFinder,
     SingleR,

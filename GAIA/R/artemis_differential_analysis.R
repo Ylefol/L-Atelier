@@ -851,12 +851,15 @@ ARTEMIS_select_de_genes <- function(de_results,
 #' Extracts normalized counts from DEA results and subsets to selected genes,
 #' optionally z-score scaling each gene. This bridges DEA results to PART input.
 #'
-#' @param de_result DEA result in one of the following formats:
+#' @param norm_matrix Normalized expression data in one of the following
+#'   formats (raw/unnormalized counts are not valid input):
 #'   \itemize{
+#'     \item \code{artemis_norm} object from \code{ARTEMIS_normalize_counts()}
+#'       (the most common input -- extracts norm_counts)
 #'     \item DEA result from \code{ARTEMIS_differential_counts()} (extracts
 #'       normalized counts from the DESeqDataSet)
 #'     \item \code{artemis_ts_de} object (extracts norm_counts)
-#'     \item A numeric matrix of normalized expression (genes x samples)
+#'     \item A numeric matrix of already-normalized expression (genes x samples)
 #'   }
 #' @param genes Character vector of gene IDs to include (e.g., from
 #'   \code{ARTEMIS_select_de_genes()}).
@@ -873,6 +876,11 @@ ARTEMIS_select_de_genes <- function(de_results,
 #'
 #' @examples
 #' \dontrun{
+#' # From ARTEMIS_normalize_counts() (most common input)
+#' norm_data <- ARTEMIS_normalize_counts(counts, sample_sheet, group_col = "group")
+#' genes <- ARTEMIS_select_de_genes(dea, l2fc_thresh = 1)
+#' part_mat <- ARTEMIS_prepare_part_matrix(norm_data, genes)
+#'
 #' # From standard DEA result (default: no log transform, matches TiSA)
 #' dea <- ARTEMIS_differential_counts(quant, "WT", "KO")
 #' genes <- ARTEMIS_select_de_genes(dea, l2fc_thresh = 1)
@@ -888,7 +896,7 @@ ARTEMIS_select_de_genes <- function(de_results,
 #'
 #' }
 #' @export
-ARTEMIS_prepare_part_matrix <- function(de_result,
+ARTEMIS_prepare_part_matrix <- function(norm_matrix,
                                          genes,
                                          samples = NULL,
                                          scale = TRUE,
@@ -903,33 +911,33 @@ ARTEMIS_prepare_part_matrix <- function(de_result,
   source_type <- NULL
 
   # Normalized data from ARTEMIS_normalize_counts
-  if (inherits(de_result, "artemis_norm")) {
-    counts <- de_result$norm_counts
+  if (inherits(norm_matrix, "artemis_norm")) {
+    counts <- norm_matrix$norm_counts
     source_type <- "artemis_norm"
 
   # DEA result from ARTEMIS_differential_counts (has $dds or $norm_counts)
-  } else if (is.list(de_result) && "dds" %in% names(de_result) &&
-      inherits(de_result$dds, "DESeqDataSet")) {
+  } else if (is.list(norm_matrix) && "dds" %in% names(norm_matrix) &&
+      inherits(norm_matrix$dds, "DESeqDataSet")) {
     # Prefer $norm_counts if available, otherwise extract from dds
-    if (!is.null(de_result$norm_counts)) {
-      counts <- de_result$norm_counts
+    if (!is.null(norm_matrix$norm_counts)) {
+      counts <- norm_matrix$norm_counts
     } else {
-      counts <- DESeq2::counts(de_result$dds, normalized = TRUE)
+      counts <- DESeq2::counts(norm_matrix$dds, normalized = TRUE)
     }
     source_type <- "DEA result (DESeqDataSet)"
 
   # Time series DEA result (has $norm_counts)
-  } else if (inherits(de_result, "artemis_ts_de")) {
-    if (is.null(de_result$norm_counts)) {
+  } else if (inherits(norm_matrix, "artemis_ts_de")) {
+    if (is.null(norm_matrix$norm_counts)) {
       stop("artemis_ts_de object does not contain norm_counts. ",
            "This may be from an older version. Please re-run normalization.")
     }
-    counts <- de_result$norm_counts
+    counts <- norm_matrix$norm_counts
     source_type <- "artemis_ts_de"
 
   # Raw matrix or data.frame
-  } else if (is.matrix(de_result) || is.data.frame(de_result)) {
-    counts <- as.matrix(de_result)
+  } else if (is.matrix(norm_matrix) || is.data.frame(norm_matrix)) {
+    counts <- as.matrix(norm_matrix)
     source_type <- "matrix"
     # Assume raw matrix is already appropriately transformed
     if (log_transform && verbose) {
@@ -938,8 +946,9 @@ ARTEMIS_prepare_part_matrix <- function(de_result,
     }
 
   } else {
-    stop("'de_result' must be a DEA result (from ARTEMIS_differential_counts), ",
-         "an artemis_norm object, an artemis_ts_de object, or a numeric matrix")
+    stop("'norm_matrix' must be an artemis_norm object (from ARTEMIS_normalize_counts), ",
+         "a DEA result (from ARTEMIS_differential_counts), an artemis_ts_de object, ",
+         "or a numeric matrix of normalized expression")
   }
 
   if (verbose) {

@@ -14,6 +14,9 @@ TALARIA_export_gsea(
   plot_width = 8,
   plot_height = 6,
   enrich_plot_height = 4,
+  font_size = 8,
+  max_label_length = 55,
+  title_wrap_width = 60,
   verbose = TRUE
 )
 }
@@ -47,6 +50,22 @@ Default \code{20L}.}
 \item{enrich_plot_height}{Numeric. PNG height for enrichment score plots.
 Default \code{4}.}
 
+\item{font_size}{Numeric. Base font size for dotplot pathway labels; title
+and subtitle sizes scale off it (\code{font_size + 4} /
+\code{font_size + 1}). Lower it for dotplots with many rows (e.g.
+GO:BP, which tends to have long, numerous pathway names) or raise it for
+short lists. Default \code{8} (matches GAIA's
+\code{AETHER_plot_gsea_dotplot()}).}
+
+\item{max_label_length}{Integer. Pathway names longer than this are
+word-wrapped onto multiple lines (never truncated with "..."). MSigDB
+names have no spaces, so "_" is treated as the break point, the same
+way a space would be. Default \code{55}.}
+
+\item{title_wrap_width}{Integer. Character width at which the plot title
+is word-wrapped onto multiple lines instead of running outside the
+plot's bounds. Default \code{60}.}
+
 \item{verbose}{Logical. Print a summary. Default \code{TRUE}.}
 }
 \value{
@@ -66,4 +85,9 @@ Enrichment score plots require \code{$ranked_genes} and \code{$gene_sets}
 stored in the object (present automatically when produced by
 \code{\link[CAULDRON]{KERAUNOS_gsea}} or
 \code{\link[CAULDRON]{KERAUNOS_gsea_pseudobulk}}).
+
+Dotplots here are generated via \code{\link{ASPIS_plot_gsea_dotplot}} --
+call that function directly on \code{result} (or
+\code{result$results[["<cluster>"]]} for a \code{keraunos_gsea_multi}
+object) to remake or tweak a single plot without re-running this export.
 }

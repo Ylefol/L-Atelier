@@ -5,7 +5,7 @@
 \title{Prepare Expression Matrix for PART Clustering}
 \usage{
 ARTEMIS_prepare_part_matrix(
-  de_result,
+  norm_matrix,
   genes,
   samples = NULL,
   scale = TRUE,
@@ -14,12 +14,15 @@ ARTEMIS_prepare_part_matrix(
 )
 }
 \arguments{
-\item{de_result}{DEA result in one of the following formats:
+\item{norm_matrix}{Normalized expression data in one of the following
+formats (raw/unnormalized counts are not valid input):
 \itemize{
+\item \code{artemis_norm} object from \code{ARTEMIS_normalize_counts()}
+(the most common input -- extracts norm_counts)
 \item DEA result from \code{ARTEMIS_differential_counts()} (extracts
 normalized counts from the DESeqDataSet)
 \item \code{artemis_ts_de} object (extracts norm_counts)
-\item A numeric matrix of normalized expression (genes x samples)
+\item A numeric matrix of already-normalized expression (genes x samples)
 }}
 
 \item{genes}{Character vector of gene IDs to include (e.g., from
@@ -46,6 +49,11 @@ optionally z-score scaling each gene. This bridges DEA results to PART input.
 }
 \examples{
 \dontrun{
+# From ARTEMIS_normalize_counts() (most common input)
+norm_data <- ARTEMIS_normalize_counts(counts, sample_sheet, group_col = "group")
+genes <- ARTEMIS_select_de_genes(dea, l2fc_thresh = 1)
+part_mat <- ARTEMIS_prepare_part_matrix(norm_data, genes)
+
 # From standard DEA result (default: no log transform, matches TiSA)
 dea <- ARTEMIS_differential_counts(quant, "WT", "KO")
 genes <- ARTEMIS_select_de_genes(dea, l2fc_thresh = 1)

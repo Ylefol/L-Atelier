@@ -56,10 +56,7 @@ embedding per perplexity value, in the same order as \code{results}.
 Passed directly to \code{ASPIS_plot_embedding_grid()} for visual
 comparison.}
 \item{\code{plot}}{Multi-panel line plot (KNN overlap, mean silhouette
-if available, composite vs perplexity), with a red dashed vertical
-line at the suggested value.}
-\item{\code{best_params}}{Named list (\code{perplexity}) for the value
-with the highest composite score.}
+if available, composite vs perplexity).}
 \item{\code{params}}{List of sweep parameters for reproducibility.}
 }
 }
@@ -89,9 +86,10 @@ when \code{cluster_col} is absent from \code{colData}.}
 }
 
 Both metrics are normalised to \eqn{[0, 1]} and averaged into a composite
-score.  The perplexity with the highest composite score is suggested.
-Perplexity values exceeding \eqn{N / 3} (where \eqn{N} is the number of
-cells) are invalid for tSNE and are silently removed before sweeping.
+score, reported per perplexity value in \code{results} — no single value
+is picked out as a suggestion. Perplexity values exceeding \eqn{N / 3}
+(where \eqn{N} is the number of cells) are invalid for tSNE and are
+silently removed before sweeping.
 
 This function returns the same \code{talos_embedding_sweep} class as
 \code{\link{TALOS_tune_umap}}, so \code{print} and downstream helpers work

@@ -438,8 +438,7 @@ ASPIS_plot_pca <- function(sce,
 #'
 #' Takes the output of \code{\link{TALOS_tune_umap}} or
 #' \code{\link{TALOS_tune_tsne}} and plots every parameter combination as a
-#' small embedding, arranged in a grid.  The best combination (by composite
-#' score) is marked with a \code{★} in its panel title.
+#' small embedding, arranged in a grid.
 #'
 #' Embeddings are read directly from the sweep object (pre-computed during the
 #' tuning run) so no re-computation is needed.
@@ -502,21 +501,18 @@ ASPIS_plot_embedding_grid <- function(sweep,
     if (is_discrete) colour_vals <- as.factor(colour_vals)
   }
 
-  # ── Build panel label order (natural sort, best marked with ★) ───────────────
+  # ── Build panel label order (natural sort) ───────────────────────────────────
   if (is_umap) {
     ord  <- order(res_df$n_neighbors, res_df$min_dist)
     labs <- vapply(ord, function(i) {
       nn <- res_df$n_neighbors[i]; md <- res_df$min_dist[i]
-      is_best <- nn == sweep$best_params$n_neighbors &&
-                 md == sweep$best_params$min_dist
-      sprintf("%snn=%d | md=%.2f", if (is_best) "\u2605 " else "", nn, md)
+      sprintf("nn=%d | md=%.2f", nn, md)
     }, character(1L))
   } else {
     ord  <- order(res_df$perplexity)
     labs <- vapply(ord, function(i) {
-      pp      <- res_df$perplexity[i]
-      is_best <- pp == sweep$best_params$perplexity
-      sprintf("%sperplexity=%.0f", if (is_best) "\u2605 " else "", pp)
+      pp <- res_df$perplexity[i]
+      sprintf("perplexity=%.0f", pp)
     }, character(1L))
   }
 
@@ -997,6 +993,59 @@ ASPIS_plot_qc <- function(sce,
   out            <- do.call(rbind, Filter(Negate(is.null), out_list))
   out$colour_val <- factor(out$colour_val, levels = lvls)
   out
+}
+
+
+#' Plot embedding component vs. covariate R-squared heatmap
+#'
+#' Visualises the \eqn{R^2} matrix returned by
+#' \code{\link{AEGIS_check_embedding_covariates}} as a tile heatmap, with
+#' embedding dimensions (e.g. PC1, PC2, ...) on one axis and covariates on
+#' the other. A component/covariate pair with high \eqn{R^2} (dark tile)
+#' signals that the embedding dimension is substantially explained by that
+#' covariate rather than by other sources of biological variation.
+#'
+#' @param result A list returned by
+#'   \code{\link{AEGIS_check_embedding_covariates}}.
+#' @param low_colour,high_colour Character. Fill gradient endpoints for
+#'   \eqn{R^2 = 0} and \eqn{R^2 = 1}. Defaults \code{"white"} and
+#'   \code{"#A31D1D"}.
+#' @param show_values Logical. Overlay the numeric \eqn{R^2} value on each
+#'   tile. Default \code{TRUE}.
+#' @param title Character. Plot title. Default
+#'   \code{"Embedding component vs. covariate (R-squared)"}.
+#'
+#' @return A \code{ggplot} object.
+#' @export
+ASPIS_plot_embedding_covariates <- function(result,
+                                             low_colour  = "white",
+                                             high_colour = "#A31D1D",
+                                             show_values = TRUE,
+                                             title = "Embedding component vs. covariate (R-squared)") {
+
+  if (!is.list(result) || is.null(result$r_squared))
+    stop("'result' must be the list returned by ",
+         "AEGIS_check_embedding_covariates().", call. = FALSE)
+
+  r2 <- result$r_squared
+
+  long_df <- as.data.frame(as.table(r2))
+  names(long_df) <- c("component", "covariate", "r_squared")
+  long_df$component <- factor(long_df$component, levels = rownames(r2))
+  long_df$covariate <- factor(long_df$covariate, levels = colnames(r2))
+
+  p <- ggplot(long_df, aes(x = covariate, y = component, fill = r_squared)) +
+    geom_tile(colour = "white", linewidth = 0.3) +
+    scale_fill_gradient(low = low_colour, high = high_colour, limits = c(0, 1),
+                         name = "R²") +
+    labs(title = title, x = NULL, y = NULL) +
+    theme_bw(base_size = 12) +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+  if (isTRUE(show_values))
+    p <- p + geom_text(aes(label = sprintf("%.2f", r_squared)), size = 3)
+
+  p
 }
 
 

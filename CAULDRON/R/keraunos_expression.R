@@ -1787,7 +1787,13 @@ KERAUNOS_summarise_de <- function(de_result,
 #'   \code{\link{KERAUNOS_de_pseudobulk}}).
 #' @param gene_sets Named list of character vectors, or \code{NULL} (default)
 #'   to fetch from MSigDB via \code{msigdbr}.  Fetched once and reused across
-#'   all clusters.
+#'   all clusters.  When \code{NULL}, each cluster's \code{results}/
+#'   \code{significant} data frame gets a \code{collection} column (the
+#'   subcollection, e.g. \code{"GO:BP"}, when \code{collection} requested one,
+#'   else the top-level code, e.g. \code{"H"}) — used by
+#'   \code{\link{TALARIA_export_gsea}} to produce one dotplot per collection
+#'   instead of one combined dotplot. Supplying \code{gene_sets} directly
+#'   skips this tagging (no collection to attribute them to).
 #' @param species Character. Species for MSigDB gene set retrieval.
 #'   Default \code{"Homo sapiens"}.
 #' @param db_species Character or \code{NULL}.  MSigDB database to query.
@@ -1902,9 +1908,29 @@ KERAUNOS_gsea_pseudobulk <- function(de_result,
 
     gs_df     <- do.call(rbind, gs_dfs)
     gene_sets <- split(gs_df$gene_symbol, gs_df$gs_name)
+
+    # Pathway -> collection tag for annotating each cluster's results below.
+    # Uses the finer subcollection (e.g. "GO:BP", "CP:REACTOME") when the
+    # caller requested one, falling back to the top-level collection code
+    # (e.g. "H") for collections with no subcollection. Built here, not left
+    # to KERAUNOS_gsea()'s own tagging logic below, because that logic only
+    # runs when IT fetches from MSigDB (gene_sets = NULL on entry) -- gene_sets
+    # is always already populated by the time it's called per-cluster here,
+    # so that path never fired and pseudobulk GSEA results never carried a
+    # `collection` column at all (found 2026-12-01: TALARIA_export_gsea's
+    # per-collection dotplot split was silently falling back to one combined
+    # dotplot for every pseudobulk GSEA result produced so far).
+    unique_gs      <- gs_df[!duplicated(gs_df$gs_name), ]
+    pathway_to_col <- setNames(
+      ifelse(!is.na(unique_gs$gs_subcollection) & nzchar(unique_gs$gs_subcollection),
+             unique_gs$gs_subcollection, unique_gs$gs_collection),
+      unique_gs$gs_name
+    )
     if (isTRUE(verbose))
       cat("  Retrieved ", format(length(gene_sets), big.mark = ","),
               " gene sets.")
+  } else {
+    pathway_to_col <- NULL   # caller supplied gene_sets directly -- no collection to tag
   }
 
   # ── Per-cluster GSEA ────────────────────────────────────────────────────────
@@ -1960,6 +1986,11 @@ KERAUNOS_gsea_pseudobulk <- function(de_result,
       fdr_threshold = fdr_threshold,
       verbose       = FALSE   # suppress per-call header; summary printed below
     )
+
+    if (!is.null(pathway_to_col)) {
+      gsea_cl$results$collection     <- pathway_to_col[gsea_cl$results$pathway]
+      gsea_cl$significant$collection <- pathway_to_col[gsea_cl$significant$pathway]
+    }
 
     results_list[[cl]] <<- gsea_cl
     sig_list[[cl]]     <<- gsea_cl$significant

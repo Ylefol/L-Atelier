@@ -174,7 +174,7 @@ PYRI_select_hvg <- function(sce,
 }
 
 
-#' Sweep HVG count to find a data-driven optimum
+#' Sweep HVG count across a candidate range
 #'
 #' Tests a range of \code{n_hvgs} values and, for each, scores the resulting
 #' gene set on two complementary metrics:
@@ -184,14 +184,15 @@ PYRI_select_hvg <- function(sce,
 #'     gene-expression variance captured by the top \code{n_pcs} principal
 #'     components computed from the selected HVGs.  Increasing \code{n_hvgs}
 #'     initially raises this sharply, then flattens as noise genes dilute the
-#'     signal.  The elbow of this curve (detected via the kneedle method) is
-#'     used as the suggested optimum.
+#'     signal.
 #'   \item \strong{Mean biological variance} — the mean of the scran biological
 #'     variance component across selected genes.  This falls monotonically as
-#'     lower-variance genes enter the set and serves as a sanity check: the
-#'     suggested \code{n_hvgs} should lie in the region where mean bio variance
-#'     is still meaningfully above zero.
+#'     lower-variance genes enter the set.
 #' }
+#'
+#' No automatic "best" value is suggested — a single-metric elbow on a short
+#' curve collapses a judgment call into one number. Inspect
+#' \code{results}/\code{plot} and choose \code{n_hvgs} directly.
 #'
 #' The mean-variance model is fitted \strong{once} across all genes; the sweep
 #' only changes the cutoff on the pre-ranked list, so runtime is dominated by
@@ -223,7 +224,6 @@ PYRI_select_hvg <- function(sce,
 #'     \item{\code{results}}{Data frame: \code{n_hvgs}, \code{cum_var},
 #'       \code{mean_bio_var}.}
 #'     \item{\code{plot}}{Two-panel ggplot (cum var + mean bio var vs n_hvgs).}
-#'     \item{\code{best_n_hvgs}}{Suggested HVG count (elbow in cum_var).}
 #'     \item{\code{params}}{Sweep parameters.}
 #'   }
 #' @export
@@ -307,22 +307,14 @@ PYRI_tune_hvg <- function(sce,
 
   res_df <- do.call(rbind, results)
 
-  # ── Step 3: Elbow detection on cum_var ───────────────────────────────────────
-  best_n_hvgs <- .pyri_elbow(res_df$n_hvgs, res_df$cum_var)
-
-  p <- .pyri_tune_hvg_plot(res_df, best_n_hvgs)
+  p <- .pyri_tune_hvg_plot(res_df)
 
   if (verbose)
-    cat(sprintf(
-      "%s\n  Suggested n_hvgs: %s (elbow in variance explained)\n%s\n",
-      strrep("\u2500", 56),
-      format(best_n_hvgs, big.mark = ","),
-      strrep("\u2500", 56)))
+    cat(sprintf("%s\n", strrep("\u2500", 56)))
 
   structure(
     list(results     = res_df,
          plot        = p,
-         best_n_hvgs = best_n_hvgs,
          params      = list(n_hvgs_range = n_hvgs_range,
                             n_pcs        = n_pcs,
                             scale        = scale,
@@ -337,10 +329,8 @@ PYRI_tune_hvg <- function(sce,
 #' @export
 print.pyri_hvg_sweep <- function(x, ...) {
   cat("\u2500\u2500 PYRI HVG sweep \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n")
-  cat(sprintf("  n_hvgs tested   : %s\n",
+  cat(sprintf("  n_hvgs tested: %s\n\n",
               paste(format(x$params$n_hvgs_range, big.mark = ","), collapse = ", ")))
-  cat(sprintf("  Suggested n_hvgs: %s  (elbow in variance explained)\n\n",
-              format(x$best_n_hvgs, big.mark = ",")))
   print(x$results, row.names = FALSE)
   invisible(x)
 }
@@ -432,37 +422,10 @@ print.pyri_hvg_sweep <- function(x, ...) {
 }
 
 
-# Kneedle elbow detection on a monotone curve.
-# Finds the point of maximum perpendicular distance from the line connecting
-# the first and last (x, y) point — the "elbow" where returns diminish.
-# x : numeric vector (n_hvgs values, sorted ascending)
-# y : numeric vector (cum_var values, same length)
-# Returns the x value at the detected elbow.
-.pyri_elbow <- function(x, y) {
-  n <- length(x)
-  if (n <= 2L) return(x[which.max(y)])
-
-  # Normalise both axes to [0,1]
-  x_n <- (x - min(x)) / (max(x) - min(x))
-  y_n <- (y - min(y)) / (max(y) - min(y) + .Machine$double.eps)
-
-  # Direction vector of the line from first to last point
-  dx <- x_n[n] - x_n[1L]
-  dy <- y_n[n] - y_n[1L]
-
-  # Perpendicular distance of each point from that line
-  dists <- abs(dy * x_n - dx * y_n + x_n[n] * y_n[1L] - y_n[n] * x_n[1L]) /
-           sqrt(dx^2 + dy^2)
-
-  x[which.max(dists)]
-}
-
-
 # Two-panel line plot for the HVG sweep.
 # Panel 1: cumulative variance explained (%) vs n_hvgs
 # Panel 2: mean biological variance vs n_hvgs
-# Dashed red vertical line at best_n_hvgs.
-.pyri_tune_hvg_plot <- function(res_df, best_n_hvgs) {
+.pyri_tune_hvg_plot <- function(res_df) {
 
   metrics <- c("cum_var", "mean_bio_var")
   lab_map <- c(
@@ -480,16 +443,12 @@ print.pyri_hvg_sweep <- function(x, ...) {
   ggplot(df_long, aes(x = n_hvgs, y = value)) +
     geom_line(colour = "#4E79A7", linewidth = 0.8) +
     geom_point(colour = "#4E79A7", size = 2.5) +
-    geom_vline(xintercept = best_n_hvgs,
-               linetype = "dashed", colour = "#E15759", linewidth = 0.7) +
     facet_wrap(~ metric, scales = "free_y", ncol = 1) +
     scale_x_continuous(
       labels = function(x) format(x, big.mark = ",", scientific = FALSE)) +
-    labs(x       = "Number of HVGs",
-         y       = NULL,
-         title   = "HVG count sweep",
-         caption = sprintf("Red dashed: suggested n_hvgs = %s",
-                           format(best_n_hvgs, big.mark = ","))) +
+    labs(x     = "Number of HVGs",
+         y     = NULL,
+         title = "HVG count sweep") +
     theme_bw(base_size = 12) +
     theme(panel.grid.minor = element_blank())
 }
@@ -505,4 +464,148 @@ print.pyri_hvg_sweep <- function(x, ...) {
     median(size_factors),
     bar
   ))
+}
+
+
+#' Regress out technical covariates before dimensionality reduction
+#'
+#' Removes the linear contribution of one or more \code{colData} covariates
+#' (e.g. detected genes, total counts) from an assay via
+#' \code{\link[limma]{removeBatchEffect}}, writing the residuals to a new
+#' assay. Intended to run between \code{\link{PYRI_normalize}} and
+#' \code{\link{TALOS_run_pca}} when a technical covariate is found to be
+#' substantially entangled with the embedding (see
+#' \code{\link{AEGIS_check_embedding_covariates}}).
+#'
+#' Numeric and categorical covariates are supported in the same call —
+#' categorical columns (character or factor) are dummy-encoded via
+#' \code{\link[stats]{model.matrix}} alongside any numeric columns, so a
+#' single design matrix captures the full set of covariates passed in
+#' \code{vars}.
+#'
+#' Regressing out a covariate removes any biological signal that happens to
+#' correlate with it, not just the technical artefact — this is a known
+#' trade-off, not a free correction. Confirm the covariate is substantially
+#' technical (e.g. via \code{\link{AEGIS_check_embedding_covariates}}) before
+#' applying this, and compare the embedding before/after rather than assuming
+#' the regressed version is strictly better.
+#'
+#' Regression residuals are essentially never exactly zero, so the output
+#' assay is dense regardless of whether the input was sparse — there is no
+#' sparsity structure left to exploit. This is costly if applied across all
+#' genes, but \code{\link{TALOS_run_pca}} only ever uses the HVG subset
+#' (\code{metadata(sce)$hvg}) in the first place, so by default
+#' (\code{use_hvg = TRUE}) this function regresses \emph{only} that subset
+#' and returns a gene-subsetted SCE containing just the HVGs — not a
+#' same-dimension drop-in replacement for the input.
+#'
+#' If the goal is simply a corrected PCA (the common case), prefer calling
+#' \code{\link{TALOS_run_pca}} with its own \code{regress_vars} argument
+#' instead of this function directly — it calls this function internally
+#' and keeps the regressed, gene-subsetted object entirely internal, writing
+#' only \code{reducedDim(sce, "PCA")} onto your original, full-gene
+#' \code{sce}:
+#' \preformatted{
+#' sce <- TALOS_run_pca(sce)
+#' # AEGIS_check_embedding_covariates() flags e.g. "detected"
+#' sce <- TALOS_run_pca(sce, regress_vars = c("detected", "sum"))
+#' }
+#' Call \code{PYRI_regress_covariates()} directly only if you need the
+#' regressed assay itself for something other than feeding
+#' \code{TALOS_run_pca} — in that case, remember its return value is
+#' gene-subsetted (when \code{use_hvg = TRUE}), not a same-dimension
+#' drop-in for \code{sce}.
+#'
+#' @param sce A \code{SingleCellExperiment} with \code{assay_name} present.
+#' @param vars Character vector. One or more \code{colData} column names to
+#'   regress out.
+#' @param assay_name Character. Input assay. Default \code{"logcounts"}.
+#' @param new_assay_name Character. Name for the output assay. \code{NULL}
+#'   (default) uses \code{paste0(assay_name, "_regressed")}.
+#' @param use_hvg Logical. If \code{TRUE} (default), restricts both the
+#'   regression and the returned SCE to genes in \code{metadata(sce)$hvg}
+#'   before densifying — this is the only gene set
+#'   \code{\link{TALOS_run_pca}} uses by default, so regressing the full gene
+#'   set wastes memory and compute. Falls back to all genes with a warning if
+#'   HVGs are not found. Set \code{FALSE} to regress and return all genes
+#'   (e.g. if you need the regressed values for something other than PCA).
+#' @param verbose Logical. Print a summary. Default \code{TRUE}.
+#'
+#' @return A \code{SingleCellExperiment} with a new assay
+#'   (\code{new_assay_name}) added. When \code{use_hvg = TRUE} (the default)
+#'   this is subset to the HVG genes and therefore has fewer rows than
+#'   \code{sce} — see Details for the intended usage pattern.
+#' @export
+PYRI_regress_covariates <- function(sce,
+                                     vars,
+                                     assay_name     = "logcounts",
+                                     new_assay_name = NULL,
+                                     use_hvg        = TRUE,
+                                     verbose        = TRUE) {
+
+  if (!assay_name %in% assayNames(sce))
+    stop("Assay '", assay_name, "' not found. Available: ",
+         paste(assayNames(sce), collapse = ", "), call. = FALSE)
+
+  missing_vars <- setdiff(vars, names(colData(sce)))
+  if (length(missing_vars) > 0L)
+    stop("Variable(s) not found in colData(sce): ",
+         paste(missing_vars, collapse = ", "), call. = FALSE)
+
+  if (is.null(new_assay_name))
+    new_assay_name <- paste0(assay_name, "_regressed")
+
+  n_genes_in <- nrow(sce)
+  subset_hvg <- FALSE
+  if (isTRUE(use_hvg)) {
+    hvg_genes <- metadata(sce)$hvg
+    if (is.null(hvg_genes)) {
+      warning("use_hvg = TRUE but no HVGs found in metadata(sce)$hvg. ",
+              "Regressing all genes. Run PYRI_select_hvg() first.",
+              call. = FALSE)
+    } else {
+      sce        <- sce[intersect(hvg_genes, rownames(sce)), ]
+      subset_hvg <- TRUE
+    }
+  }
+
+  covar_df   <- as.data.frame(colData(sce)[, vars, drop = FALSE])
+  covar_df[] <- lapply(covar_df, function(x) if (is.character(x)) factor(x) else x)
+  design     <- model.matrix(~ ., data = covar_df)[, -1, drop = FALSE]
+
+  mat <- assay(sce, assay_name)
+  if (inherits(mat, "IterableMatrix")) {
+    warning("Assay '", assay_name, "' is BPCells-backed; coercing to a dense ",
+            "in-memory matrix for limma::removeBatchEffect(). May be ",
+            "memory-intensive for very large datasets.", call. = FALSE)
+    mat <- as.matrix(mat)
+  } else if (is(mat, "sparseMatrix")) {
+    mat <- as.matrix(mat)
+  }
+
+  regressed                  <- limma::removeBatchEffect(mat, covariates = design)
+  assay(sce, new_assay_name) <- regressed
+
+  if (isTRUE(verbose)) {
+    bar <- strrep("\u2500", 56)
+    cat("\u2500\u2500 PYRI: Covariate regression ", bar, "\n", sep = "")
+    cat(sprintf("  Input assay    : %s\n", assay_name))
+    cat(sprintf("  Output assay   : %s\n", new_assay_name))
+    if (isTRUE(subset_hvg))
+      cat(sprintf("  Genes          : %s (HVG subset, out of %s)\n",
+                   format(nrow(sce), big.mark = ","),
+                   format(n_genes_in, big.mark = ",")))
+    else
+      cat(sprintf("  Genes          : %s\n", format(nrow(sce), big.mark = ",")))
+    cat(sprintf("  Variables      : %s\n", paste(vars, collapse = ", ")))
+    cat(sprintf("  Design columns : %s (dummy-encoded where categorical)\n",
+                 ncol(design)))
+    if (isTRUE(subset_hvg))
+      cat("  Note: returned SCE is HVG-only -- see ?PYRI_regress_covariates\n",
+          "        for the recommended copy-reducedDim-back usage pattern.\n",
+          sep = "")
+    cat(bar, "\n", sep = "")
+  }
+
+  sce
 }

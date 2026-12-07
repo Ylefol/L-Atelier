@@ -1,7 +1,7 @@
 ================================================================================
 AEGIS STATUS - Quality Control & Filtering
 ================================================================================
-Last Updated: 2026-03-04
+Last Updated: 2026-12-03
 
 ================================================================================
 IMPLEMENTED FUNCTIONS
@@ -46,6 +46,32 @@ AEGIS_filter_cells(sce, mode="adaptive", n_mads=3, min_counts=NULL,
   - Requires AEGIS_compute_qc_metrics() to have been run first
   - Requires AEGIS_detect_doublets() if remove_doublets=TRUE
   - Prints per-reason breakdown; returns filtered SCE
+
+AEGIS_check_embedding_covariates(sce, covariates, dimred="PCA", n_dims=10,
+                                  flag_threshold=0.3, verbose=TRUE)
+  - QC check on a reducedDim (typically PCA): fits component ~ covariate for
+    every (dimension, covariate) pair, reports R^2
+  - Numeric and categorical (character/factor) covariates handled uniformly
+    via the same R^2 — numeric reduces to squared Pearson correlation,
+    categorical is the standard ANOVA R^2 — so mixed covariate types can be
+    screened in one call (e.g. c("detected","sum","mito_pct","sample_id"))
+  - flag_threshold only affects the printed console summary, not the
+    returned matrix — flag, don't auto-gate (same philosophy as
+    AEGIS_filter_cells's n_mads and KERAUNOS_propeller_proportions's
+    low-replicate warning)
+  - 2026-12-03: added after Nico_midbrain's third-attempt clustering showed
+    PC2 correlated with detected genes at R^2=0.76, and cluster membership
+    explained 52% of variance in detected genes — i.e. the embedding was
+    substantially technical-complexity-driven, not purely biological. No
+    existing function could catch this before clustering/annotation was
+    already built on top of it.
+  - Returns list(r_squared, dimred, n_dims, covariates) — pass to
+    ASPIS_plot_embedding_covariates() for the heatmap view
+  - Pairs with TALOS_run_pca()'s regress_vars parameter as the fix once a
+    technical covariate is confirmed: TALOS_run_pca(sce,
+    regress_vars = c(...)) re-runs PCA with that covariate regressed out
+    (internally via PYRI_regress_covariates(), HVG-only, kept hidden from
+    the caller) — see TALOS_STATUS.txt / PYRI_STATUS.txt
 
 ================================================================================
 IN PROGRESS

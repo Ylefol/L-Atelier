@@ -24,7 +24,13 @@ KERAUNOS_gsea_pseudobulk(
 
 \item{gene_sets}{Named list of character vectors, or \code{NULL} (default)
 to fetch from MSigDB via \code{msigdbr}.  Fetched once and reused across
-all clusters.}
+all clusters.  When \code{NULL}, each cluster's \code{results}/
+\code{significant} data frame gets a \code{collection} column (the
+subcollection, e.g. \code{"GO:BP"}, when \code{collection} requested one,
+else the top-level code, e.g. \code{"H"}) — used by
+\code{\link{TALARIA_export_gsea}} to produce one dotplot per collection
+instead of one combined dotplot. Supplying \code{gene_sets} directly
+skips this tagging (no collection to attribute them to).}
 
 \item{species}{Character. Species for MSigDB gene set retrieval.
 Default \code{"Homo sapiens"}.}

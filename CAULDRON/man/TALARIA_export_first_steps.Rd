@@ -115,6 +115,11 @@ accessible alongside the RDS for the object to be reloadable.
 \code{value}) summarising the key choices made during the analysis —
 \code{n_hvgs}, \code{n_pcs_used}, \code{k}, \code{clustering_method},
 \code{resolution}, \code{n_neighbors}, \code{min_dist}, and
-\code{perplexity}.  Values are populated from sweep objects where provided;
-parameters whose sweep was not run are recorded as \code{NA}.
+\code{perplexity}.  Each value is the parameter actually applied to
+\code{sce}, recorded in \code{metadata(sce)} by
+\code{\link{TALOS_build_graph}}, \code{\link{TALOS_cluster}},
+\code{\link{TALOS_run_umap}}, and \code{\link{TALOS_run_tsne}} — never a
+sweep's own recommendation (the \code{TALOS_tune_*}/\code{PYRI_tune_hvg}
+functions no longer compute one; see their docs). Parameters never applied
+are recorded as \code{NA}.
 }

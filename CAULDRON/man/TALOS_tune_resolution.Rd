@@ -61,13 +61,7 @@ combination: \code{method}, \code{resolution}, \code{n_clusters},
 \code{modularity} (mean over \code{n_runs}), \code{mean_sil}
 (\code{NA} if skipped), \code{min_cl_size}.}
 \item{\code{plot}}{Four-panel line plot (n_clusters, modularity,
-mean_sil, min_cl_size vs resolution), one coloured line per method,
-with dashed vertical lines at the best resolution per method.}
-\item{\code{best_params}}{Named list (\code{method}, \code{resolution})
-for the single combination with the highest score across all methods.}
-\item{\code{best_per_method}}{Data frame with the best-scoring row per
-clustering algorithm — useful when \code{method = "both"} to compare
-Leiden and Louvain optima side by side.}
+mean_sil, min_cl_size vs resolution), one coloured line per method.}
 \item{\code{params}}{List of sweep parameters for reproducibility.}
 }
 }

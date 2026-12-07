@@ -63,10 +63,7 @@ embedding per parameter combination, in the same order as
 \code{results}.  Passed directly to
 \code{ASPIS_plot_embedding_grid()} for visual comparison.}
 \item{\code{plot}}{Tile heatmap of composite score (or KNN overlap if
-no clusters) across the n_neighbors × min_dist grid, with the best
-combination outlined in red.}
-\item{\code{best_params}}{Named list (\code{n_neighbors},
-\code{min_dist}) for the combination with the highest composite score.}
+no clusters) across the n_neighbors × min_dist grid.}
 \item{\code{params}}{List of sweep parameters for reproducibility.}
 }
 }
@@ -98,6 +95,7 @@ overlap is used for selection in that case.}
 }
 
 Both metrics are normalised to \eqn{[0, 1]} and averaged into a composite
-score.  The parameter combination with the highest composite score is
-suggested as the optimum.
+score, reported per combination in \code{results} — no single combination
+is picked out as a suggestion. Inspect \code{results}/\code{plot} and
+choose directly.
 }

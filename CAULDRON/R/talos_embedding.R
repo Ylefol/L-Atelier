@@ -32,20 +32,66 @@
 #' @param assay_name Character. Assay to use. Default \code{"logcounts"}.
 #' @param scale Logical. Scale genes to unit variance before PCA.
 #'   Default \code{FALSE}.
+#' @param regress_vars Character vector. \code{colData} covariate(s) to
+#'   regress out of \code{assay_name} before computing PCA (e.g. \code{c(
+#'   "detected", "sum")} if \code{\link{AEGIS_check_embedding_covariates}}
+#'   flagged one of them). \code{NULL} (default) runs PCA directly on
+#'   \code{assay_name}, unchanged from before this parameter existed.
+#'   When set, this delegates to \code{\link{PYRI_regress_covariates}}
+#'   internally (same \code{use_hvg} restriction, since that is the gene set
+#'   actually used below) and writes only \code{reducedDim(sce, "PCA")} onto
+#'   the full, same-dimension \code{sce} you passed in — the intermediate
+#'   regressed assay and any gene subsetting stay internal to this call and
+#'   are never returned, so there is nothing to copy back or juggle: just
+#'   call \code{TALOS_run_pca(sce)}, inspect the result with
+#'   \code{AEGIS_check_embedding_covariates()}, and if something is flagged,
+#'   call \code{TALOS_run_pca(sce, regress_vars = ...)} again.
 #' @param verbose Logical. Print a summary. Default \code{TRUE}.
 #'
 #' @return SCE with \code{reducedDims(sce)[["PCA"]]} populated.
 #' @export
 TALOS_run_pca <- function(sce,
-                           n_pcs      = 50L,
-                           use_hvg    = TRUE,
-                           assay_name = "logcounts",
-                           scale      = FALSE,
-                           verbose    = TRUE) {
+                           n_pcs        = 50L,
+                           use_hvg      = TRUE,
+                           assay_name   = "logcounts",
+                           scale        = FALSE,
+                           regress_vars = NULL,
+                           verbose      = TRUE) {
 
   if (!assay_name %in% assayNames(sce))
     stop("Assay '", assay_name, "' not found. Run PYRI_normalize() first.",
          call. = FALSE)
+
+  # ── Covariate regression path (delegates to PYRI, stays internal) ──────────
+  if (!is.null(regress_vars)) {
+    sce_reg         <- PYRI_regress_covariates(sce, vars = regress_vars,
+                                                assay_name = assay_name,
+                                                use_hvg = use_hvg,
+                                                verbose = FALSE)
+    regressed_assay <- paste0(assay_name, "_regressed")
+    mat             <- assay(sce_reg, regressed_assay)
+    n_pcs_run       <- min(as.integer(n_pcs), nrow(mat) - 1L)
+
+    reducedDim(sce, "PCA") <- .talos_irlba_pca(mat, n_pcs_run, scale)
+
+    if (isTRUE(verbose)) {
+      pct_var  <- attr(reducedDim(sce, "PCA"), "percentVar")
+      top5     <- head(round(pct_var, 1), 5)
+      top5_str <- paste0("PC", seq_along(top5), " ", top5, "%", collapse = ", ")
+      cat(sprintf(
+        "── TALOS: PCA (covariates regressed) %s\n  Regressed  : %s\n  Input      : %s genes (%s)\n  Components : %s\n  Var. exp.  : %s ...\n%s\n",
+        strrep("─", 24),
+        paste(regress_vars, collapse = ", "),
+        format(nrow(mat), big.mark = ","),
+        if (isTRUE(use_hvg)) "HVGs" else "all genes",
+        n_pcs_run,
+        top5_str,
+        strrep("─", 56)
+      ))
+    }
+
+    return(sce)
+  }
 
   # ── HVG subset ──────────────────────────────────────────────────────────────
   hvg_genes <- NULL
@@ -198,7 +244,13 @@ TALOS_run_harmony <- function(sce,
 #' @param seed Integer. Random seed for reproducibility. Default \code{42L}.
 #' @param verbose Logical. Print a summary. Default \code{TRUE}.
 #'
-#' @return SCE with \code{reducedDims(sce)[["UMAP"]]} populated.
+#' @return SCE with \code{reducedDims(sce)[["UMAP"]]} populated. The actually
+#'   applied \code{min_dist} and effective \code{n_neighbors} (the graph's
+#'   \code{k} when \code{use_graph = TRUE}) are also recorded in
+#'   \code{metadata(sce)$umap_min_dist} and
+#'   \code{metadata(sce)$umap_n_neighbors} respectively, so downstream
+#'   reporting (e.g. \code{\link{TALARIA_export_first_steps}}) can reflect
+#'   what was really used rather than a sweep's recommendation.
 #' @export
 TALOS_run_umap <- function(sce,
                             use_rep     = "PCA",
@@ -256,6 +308,9 @@ TALOS_run_umap <- function(sce,
     colnames(umap_coords) <- c("UMAP1", "UMAP2")
     reducedDim(sce, "UMAP") <- umap_coords
 
+    metadata(sce)$umap_min_dist    <- min_dist
+    metadata(sce)$umap_n_neighbors <- k_graph
+
     if (isTRUE(verbose))
       cat(sprintf(
         "\u2500\u2500 TALOS: UMAP %s\n  Input      : SNN graph (metadata(sce)$snn_graph)\n  Graph mode : TRUE \u2014 aligned with TALOS_build_graph()\n  k (graph)  : %s  |  min_dist: %s\n  Stored as  : reducedDims(sce)[[\"UMAP\"]]\n%s\n",
@@ -284,6 +339,9 @@ TALOS_run_umap <- function(sce,
                             n_neighbors = as.integer(n_neighbors),
                             min_dist    = min_dist,
                             name        = "UMAP")
+
+    metadata(sce)$umap_min_dist    <- min_dist
+    metadata(sce)$umap_n_neighbors <- as.integer(n_neighbors)
 
     if (isTRUE(verbose))
       cat(sprintf(
@@ -314,7 +372,11 @@ TALOS_run_umap <- function(sce,
 #' @param seed Integer. Random seed. Default \code{42L}.
 #' @param verbose Logical. Print a summary. Default \code{TRUE}.
 #'
-#' @return SCE with \code{reducedDims(sce)[["tSNE"]]} populated.
+#' @return SCE with \code{reducedDims(sce)[["tSNE"]]} populated. The actually
+#'   applied \code{perplexity} is also recorded in
+#'   \code{metadata(sce)$tsne_perplexity}, so downstream reporting (e.g.
+#'   \code{\link{TALARIA_export_first_steps}}) can reflect what was really
+#'   used rather than a sweep's recommendation.
 #' @export
 TALOS_run_tsne <- function(sce,
                             n_pcs      = 30L,
@@ -334,6 +396,8 @@ TALOS_run_tsne <- function(sce,
                           perplexity = perplexity,
                           max_iter   = as.integer(max_iter),
                           name       = "tSNE")
+
+  metadata(sce)$tsne_perplexity <- perplexity
 
   if (isTRUE(verbose))
     cat(sprintf(

@@ -1,7 +1,7 @@
 ================================================================================
 TALOS STATUS - Dimensionality Reduction & Clustering
 ================================================================================
-Last Updated: 2026-08-26
+Last Updated: 2026-12-03
 
 ================================================================================
 IMPLEMENTED FUNCTIONS
@@ -14,16 +14,17 @@ TALOS_tune_pc(sce, n_pcs_range=seq(5,50,by=5), k=20, type="rank",
   - Metrics: cum_var (from stored percentVar) + graph modularity
   - n_runs: runs community detection n_runs times per step, averages modularity
     to dampen Leiden/Louvain stochasticity (representative run = closest to mean)
-  - Selection: kneedle elbow on modularity curve (downstream-validated)
   - Distinct from ASPIS_plot_elbow: tests graph quality, not PCA statistics alone
   - k/type/method/resolution held fixed — tune those separately afterwards
-  - Returns talos_pc_sweep: results df, 2-panel line plot, best_n_pcs, params
+  - Returns talos_pc_sweep: results df, 2-panel line plot, params
+  - 2026-12-01: no longer computes/returns best_n_pcs or prints a "Suggested"
+    line — see DEPENDENCIES/NOTES below
   - print.talos_pc_sweep() gives tidy console summary
 
 talos_embedding.R:
 ------------------
 TALOS_run_pca(sce, n_pcs=50, use_hvg=TRUE, assay_name="logcounts",
-              scale=FALSE, verbose=TRUE)
+              scale=FALSE, regress_vars=NULL, verbose=TRUE)
   - Runs PCA via .talos_irlba_pca() for ALL matrix backends (unified path)
   - BPCells IterableMatrix: 2 streaming passes for gene means + variances,
     then irlba::irlba() via BiocGenerics::t() (streaming from disk, no RAM load)
@@ -35,6 +36,21 @@ TALOS_run_pca(sce, n_pcs=50, use_hvg=TRUE, assay_name="logcounts",
     falls back to all genes if HVGs not found
   - Prints variance explained by first 5 PCs
   - Stored as reducedDims(sce)[["PCA"]] with percentVar and rotation attributes
+  - 2026-12-03: added regress_vars (character vector of colData covariates,
+    NULL default = unchanged prior behaviour). When set, delegates to
+    PYRI_regress_covariates() internally (same use_hvg restriction) and
+    computes PCA on the resulting regressed/HVG-subset matrix directly via
+    .talos_irlba_pca() — the intermediate regressed assay and gene subset
+    never leave this call; only reducedDim(sce,"PCA") is written onto the
+    full, same-dimension sce passed in. No manual copy-back needed by the
+    caller. Added after PYRI_regress_covariates() on its own was found to
+    (a) spike RAM / bloat the stored object when applied to all genes
+    instead of just HVGs, and (b) require awkward manual juggling of a
+    side SCE + reducedDim copy-back to use correctly. Usage:
+        sce <- TALOS_run_pca(sce)
+        # AEGIS_check_embedding_covariates() flags a covariate
+        sce <- TALOS_run_pca(sce, regress_vars = c("detected","sum"))
+    See PYRI_STATUS.txt for PYRI_regress_covariates() itself.
 
 TALOS_run_harmony(sce, batch_col="sample_id", n_pcs=30, theta=2,
                    max_iter=10, seed=42, verbose=TRUE)
@@ -62,17 +78,24 @@ TALOS_run_umap(sce, use_rep="PCA", n_pcs=30, n_neighbors=15, min_dist=0.1,
     up closer than their bottom-weighted neighbour in the embedding went
     from 42.8% (pre-fix, worse than chance) to 96.2% (post-fix).
   - Stored as reducedDims(sce)[["UMAP"]]
+  - Applied min_dist and effective n_neighbors (k_graph when use_graph=TRUE,
+    else the n_neighbors arg) recorded as metadata(sce)$umap_min_dist /
+    metadata(sce)$umap_n_neighbors (2026-12-01, for TALARIA_export_first_steps
+    — see note below)
 
 TALOS_run_tsne(sce, n_pcs=30, perplexity=30, max_iter=1000, seed=42,
                verbose=TRUE)
   - Runs tSNE via scater::runTSNE() on PCA space
   - Stored as reducedDims(sce)[["tSNE"]]
+  - Applied perplexity recorded as metadata(sce)$tsne_perplexity (2026-12-01)
 
 TALOS_build_graph(sce, n_pcs=30, k=20, type="rank", verbose=TRUE)
   - Builds SNN graph via scran::buildSNNGraph() on PCA space
   - type: edge weight scheme — "rank" (default), "number", "jaccard"
   - Stored as metadata(sce)$snn_graph; k stored as metadata(sce)$snn_k
     (consumed by TALOS_run_umap(use_graph=TRUE) for graph-aligned UMAP)
+  - Applied n_pcs (post-clamp) also recorded as metadata(sce)$snn_n_pcs
+    (2026-12-01)
 
 TALOS_cluster(sce, method="leiden", resolution=1.0, cluster_col="cluster",
                seed=42, verbose=TRUE)
@@ -81,6 +104,8 @@ TALOS_cluster(sce, method="leiden", resolution=1.0, cluster_col="cluster",
   - resolution: controls granularity — higher = more, smaller clusters
   - Stored as colData(sce)[[cluster_col]] (factor)
   - Requires TALOS_build_graph() to have been run first
+  - Applied method/resolution recorded as metadata(sce)$cluster_method /
+    metadata(sce)$cluster_resolution (2026-12-01)
 
 TALOS_tune_k(sce, k_range=seq(5,50,by=5), n_pcs=30, type="rank",
               method="leiden", resolution=1.0, compute_silhouette=TRUE,
@@ -91,7 +116,8 @@ TALOS_tune_k(sce, k_range=seq(5,50,by=5), n_pcs=30, type="rank",
   - Metrics per k: n_clusters, modularity (mean), mean silhouette (PCA space)
   - Silhouette skipped automatically when ncol(sce) > max_cells_sil
     (uses modularity for selection instead)
-  - Returns talos_k_sweep object: results df, ggplot, best_k, params
+  - Returns talos_k_sweep object: results df, ggplot, params (no best_k —
+    see DEPENDENCIES/NOTES below)
   - print.talos_k_sweep() gives a tidy console summary
   - Recommended before committing to a k in TALOS_build_graph()
 
@@ -108,7 +134,7 @@ TALOS_tune_umap(sce, n_neighbors_range=c(10,15,20,30,50),
   - Both normalised to [0,1] and averaged into a composite score
   - Silhouette skipped if cluster_col not found in colData
   - Returns talos_embedding_sweep: results df, embeddings list (cells×2 per combo),
-    ggplot, best_params (n_neighbors + min_dist), params
+    ggplot, params (no best_params — see DEPENDENCIES/NOTES below)
   - KNN reference computed once in PCA space via BiocNeighbors::findKNN()
 
 TALOS_tune_resolution(sce, resolution_range=seq(0.1,2.0,by=0.1),
@@ -121,11 +147,10 @@ TALOS_tune_resolution(sce, resolution_range=seq(0.1,2.0,by=0.1),
   - method="both" runs both algorithms at every resolution for direct comparison
   - PCA distance matrix computed once before the loop (silhouette-efficient)
   - Silhouette skipped when ncol(sce) > max_cells_sil (modularity used instead)
-  - Returns talos_resolution_sweep: results df, multi-panel line plot,
-    best_params (overall), best_per_method (per algorithm), params
+  - Returns talos_resolution_sweep: results df, multi-panel line plot, params
+    (no best_params/best_per_method — see DEPENDENCIES/NOTES below)
   - Plot: 4 panels (n_clusters/modularity/silhouette/min_cl_size), two
-    coloured lines (leiden=#4E79A7, louvain=#F28E2B), dashed vlines at best
-    resolution per method
+    coloured lines (leiden=#4E79A7, louvain=#F28E2B)
   - print.talos_resolution_sweep() gives tidy console summary
   - Requires TALOS_build_graph() to have been run first
 
@@ -135,7 +160,7 @@ TALOS_tune_tsne(sce, perplexity_range=c(10,20,30,50,100), n_pcs=30,
   - Sweeps perplexity for tSNE; max_iter is fixed (not a tuning target)
   - Same metrics as TALOS_tune_umap; perplexity > N/3 automatically removed
   - Returns talos_embedding_sweep: results df, embeddings list (cells×2 per combo),
-    line plot ggplot, best_params (perplexity), params
+    line plot ggplot, params (no best_params — see DEPENDENCIES/NOTES below)
   - Embedding matrices stored in sweep$embeddings for use by ASPIS_plot_embedding_grid
   - Shared S3 class with TALOS_tune_umap; print.talos_embedding_sweep()
 
@@ -169,4 +194,27 @@ DEPENDENCIES / NOTES
 - HVG input to PCA via metadata(sce)$hvg (set by PYRI_select_hvg)
 - SNN graph stored in metadata(sce)$snn_graph (consumed by TALOS_cluster)
 - Cluster labels stored as factor in colData(sce)$cluster
+- 2026-12-01: TALOS_build_graph/TALOS_cluster/TALOS_run_umap/TALOS_run_tsne
+  now each record the parameter they actually applied (k/n_pcs, method/
+  resolution, min_dist/n_neighbors, perplexity) into metadata(sce). Added
+  because TALARIA_export_first_steps's analysis_parameters.csv was silently
+  reporting the relevant sweep object's own *recommended* value instead of
+  what was actually used whenever a user overrode the sweep's suggestion by
+  hand (found via Nico_midbrain's Harmony-replicate run, where resolution
+  was manually set to 1.9 but the export showed 0.1 — the first swept
+  value). See TALARIA_export_first_steps in TALARIA_STATUS.txt for the
+  consumer side of this fix.
+- 2026-12-01: TALOS_tune_pc/TALOS_tune_k/TALOS_tune_resolution/
+  TALOS_tune_umap/TALOS_tune_tsne no longer compute or return a "best"
+  suggestion (best_n_pcs, best_k, best_params, best_per_method), and no
+  longer print a "Suggested X" line or mark a best point on their plots
+  (dashed vline / caption / tile outline all removed). Every real pipeline
+  run checked in this project's history had overridden the sweep's own
+  suggestion by hand anyway (see the point directly above), and a
+  single-metric elbow/argmax on a short, somewhat noisy curve collapses a
+  judgment call into one number that didn't deserve being printed with that
+  much confidence. The full results data.frame and plot are unchanged.
+  ASPIS_plot_embedding_grid() (ASPIS_STATUS.txt) no longer marks a best
+  combination with a star for the same reason, since it read
+  sweep$best_params.
 ================================================================================

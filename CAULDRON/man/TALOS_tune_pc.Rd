@@ -56,10 +56,7 @@ A \code{talos_pc_sweep} list with:
 \code{n_pcs}, \code{cum_var} (cumulative \\% variance explained),
 \code{modularity} (mean over \code{n_runs}), \code{n_clusters}.}
 \item{\code{plot}}{Two-panel line plot (cumulative variance explained
-and graph modularity vs \code{n_pcs}), with a red dashed vertical
-line marking the suggested value.}
-\item{\code{best_n_pcs}}{Suggested number of components — the elbow of
-the modularity curve.}
+and graph modularity vs \code{n_pcs}).}
 \item{\code{params}}{List of sweep parameters for reproducibility.}
 }
 }
@@ -81,15 +78,14 @@ downstream tasks.}
 PCA components (at fixed \code{k}, \code{type}, \code{method}, and
 \code{resolution}) and community detection is applied.  Graph modularity
 measures how cleanly the resulting partition separates relative to a
-random null.  This is the primary optimisation target: the \code{n_pcs}
-at the elbow of the modularity curve is the point of diminishing returns
-— adding more components no longer meaningfully improves cluster
-separation.  K, method, and resolution are held fixed; use
-\code{\link{TALOS_tune_k}} and \code{\link{TALOS_tune_resolution}}
-afterwards to optimise those.}
+random null, as a function of \code{n_pcs}.  K, method, and resolution
+are held fixed; use \code{\link{TALOS_tune_k}} and
+\code{\link{TALOS_tune_resolution}} afterwards to tune those.}
 }
 
-The elbow in the modularity curve is detected via the kneedle method (point
-of maximum perpendicular distance from the line connecting the first and
-last values).
+No automatic "best" value is suggested — a single-metric elbow heuristic on
+a short, somewhat noisy curve collapses a judgment call (what cluster
+granularity/structure you actually want) into one number, and in practice
+gets overridden anyway. Inspect \code{results}/\code{plot} and choose
+\code{n_pcs} directly.
 }

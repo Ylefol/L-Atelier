@@ -1,7 +1,7 @@
 ================================================================================
 TALARIA STATUS - Import, Export & Format Conversion
 ================================================================================
-Last Updated: 2026-08-12
+Last Updated: 2026-12-02
 
 ================================================================================
 IMPLEMENTED FUNCTIONS
@@ -107,7 +107,8 @@ TALARIA_export_de(de_result, output_dir, prefix="de", plots=TRUE,
 
 TALARIA_export_gsea(result, output_dir, prefix="gsea", make_dotplots=TRUE,
                      do_gsea_plots=TRUE, top_n=20L, plot_width=8,
-                     plot_height=6, enrich_plot_height=4, verbose=TRUE)
+                     plot_height=6, enrich_plot_height=4, font_size=8,
+                     max_label_length=55, title_wrap_width=60, verbose=TRUE)
   - Accepts keraunos_gsea, keraunos_gsea_multi, or keraunos_gsea_pairwise
     (pairwise inherits keraunos_gsea_multi, works automatically)
   - Writes results CSV(s) + RDS always; plots gated separately:
@@ -122,9 +123,22 @@ TALARIA_export_gsea(result, output_dir, prefix="gsea", make_dotplots=TRUE,
     (e.g. all pairwise cluster combinations from
     KERAUNOS_gsea_markers_pairwise()) can skip writing one dotplot per
     comparison; call again with make_dotplots=TRUE on a chosen subset later
+  - 2026-12-01: font_size/max_label_length/title_wrap_width exposed (ported
+    from GAIA's AETHER_plot_gsea_dotplot() design). Previously long pathway
+    names were truncated with "..." and axis text was a fixed size=10
+    regardless of row count; now wrapped onto multiple lines (never
+    truncated) and sized off font_size, same fix applied to
+    TALARIA_export_ora() below.
+  - 2026-12-02: dotplot drawing moved out of this function entirely --
+    now calls ASPIS_plot_gsea_dotplot() (ASPIS/aspis_enrichment.R) per
+    collection instead of a private .talaria_gsea_dotplot() helper. Lets a
+    user call ASPIS_plot_gsea_dotplot() directly on `result` (or
+    result$results[["<cluster>"]] for multi) to remake/tweak one plot
+    without re-running the full export. See ASPIS_STATUS.txt.
 
 TALARIA_export_ora(result, output_dir, prefix="ora", plots=TRUE,
-                    top_n=20L, plot_width=8, plot_height=7, verbose=TRUE)
+                    top_n=20L, plot_width=8, plot_height=7, font_size=8,
+                    max_label_length=55, title_wrap_width=60, verbose=TRUE)
   - Accepts keraunos_ora or keraunos_ora_multi
   - Writes results CSV(s) + RDS + (if plots=TRUE):
       dotplot (top_n terms across sources; fold enrichment on x,
@@ -137,8 +151,16 @@ TALARIA_export_ora(result, output_dir, prefix="ora", plots=TRUE,
     blue for down) rather than a shared scale. 2026-08-12: replaced the
     prior per-direction CSV/PNG pair to make large multi-comparison exports
     easier to navigate.
-  - .talaria_ora_dotplot() takes low_colour/high_colour so callers can pick
+  - ASPIS_plot_ora_dotplot() takes low_colour/high_colour so callers can pick
     the gradient per panel
+  - 2026-12-01: font_size/max_label_length/title_wrap_width exposed -- see
+    TALARIA_export_gsea entry above (same fix, same reasoning).
+  - 2026-12-02: dotplot drawing moved out of this function entirely --
+    now calls ASPIS_plot_ora_dotplot() (ASPIS/aspis_enrichment.R) instead of
+    a private .talaria_ora_dotplot() helper. Lets a user call
+    ASPIS_plot_ora_dotplot() directly on `result` (or
+    result$results[["<cluster>"]]$up/$down for multi) to remake/tweak one
+    plot without re-running the full export. See ASPIS_STATUS.txt.
 
 TALARIA_export_first_steps(sce, output_dir, hvg_sweep=NULL, pc_sweep=NULL,
                             k_sweep=NULL, resolution_sweep=NULL,
@@ -153,9 +175,23 @@ TALARIA_export_first_steps(sce, output_dir, hvg_sweep=NULL, pc_sweep=NULL,
       (PCA, UMAP, TSNE in reducedDims; QC cols in colData; hvg in metadata)
   - Sweep objects passed explicitly — all optional; omitting one simply skips
     its plot and result table
-  - analysis_parameters.csv: 2-column table of key analysis choices
-      (n_hvgs, n_pcs_used, k, clustering_method, resolution, n_neighbors,
-       min_dist, perplexity); NA for parameters whose sweep was not provided
+  - analysis_parameters.csv: 2-column table (parameter, value) of key analysis
+      choices (n_hvgs, n_pcs_used, k, clustering_method, resolution,
+      n_neighbors, min_dist, perplexity). 2026-12-01: value is always the
+      parameter actually applied to sce -- recorded in metadata(sce) by
+      TALOS_build_graph/TALOS_cluster/TALOS_run_umap/TALOS_run_tsne -- never
+      a sweep's own recommendation; NA if never applied. Previously (briefly,
+      same day) fell back to the matching sweep object's best_params with a
+      source="sweep_recommendation" column when the applied value was
+      missing; that fallback and the source column were removed once the
+      TALOS_tune_*/PYRI_tune_hvg sweep functions themselves stopped computing
+      a "best" value at all (see TALOS_STATUS.txt/PYRI_STATUS.txt). Originally
+      this table always used the sweep's recommendation even when a user
+      manually overrode it when calling TALOS_cluster/TALOS_run_umap
+      directly, which silently mis-reported the real run (found via
+      Nico_midbrain: resolution=1.9 was applied but the CSV showed 0.1, the
+      sweep's first tested value) -- the root problem this whole chain of
+      fixes addressed.
   - BPCells-aware: saveRDS works for both backends (BPCells stores path ref);
     prints a reminder to keep bpcells_dir alongside the RDS
   - colour_by: falls back to first factor/character colData col if not found
@@ -247,7 +283,7 @@ TALARIA_export_de_comparison_widget(de_list, sig_col="padj", sig_thresh=0.05,
     than a bar, so it isn't misread as log2FoldChange == 0
   - Bars diverge from a zero line (positive up, negative down), coloured red
     (up) / blue (down) to match this codebase's established up/down
-    convention (see .talaria_ora_dotplot's low_colour/high_colour split)
+    convention (see ASPIS_plot_ora_dotplot's low_colour/high_colour split)
   - Same embedded-JSON + vanilla-JS pattern as TALARIA_export_gene_expr_widget
     (no plotly/crosstalk) -- keeps the knitted .Rmd output a single
     self-contained, portable HTML file with no external JS dependencies
@@ -292,9 +328,14 @@ DEPENDENCIES / NOTES
 - Internal helpers in talaria_export.R:
     .talaria_plot_volcano(), .talaria_plot_ma() — native CAULDRON implementations
     (inspired by GAIA/AETHER but no cross-package dependency)
-    .talaria_gsea_dotplot() — NES dotplot for fgsea results
-    .talaria_ora_dotplot()  — fold enrichment dotplot for gprofiler2 results
     .talaria_gsea_enrichment_plot() — wraps fgsea::plotEnrichment()
+  NOTE 2026-12-02: .talaria_gsea_dotplot(), .talaria_ora_dotplot(), and
+  .talaria_wrap_label() moved OUT of this file to ASPIS (aspis_enrichment.R)
+  as public ASPIS_plot_gsea_dotplot()/ASPIS_plot_ora_dotplot() (+ private
+  .aspis_wrap_label()) -- drawing logic belongs in the Visualisation module,
+  not duplicated as I/O-module internals with no standalone entry point.
+  TALARIA_export_gsea()/TALARIA_export_ora() now call the ASPIS functions
+  directly. See ASPIS_STATUS.txt.
     .talaria_gene_expr_widget_html() — builds export_gene_expr_widget's HTML/JS
     from a template, substituting the DOM id prefix and JSON payload
 - TALARIA owns all CAULDRON exports, paralleling GAIA's ELEUTHIA module

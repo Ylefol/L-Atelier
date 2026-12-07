@@ -48,7 +48,13 @@ If \code{FALSE}, a new nearest-neighbour graph is computed from
 \item{verbose}{Logical. Print a summary. Default \code{TRUE}.}
 }
 \value{
-SCE with \code{reducedDims(sce)[["UMAP"]]} populated.
+SCE with \code{reducedDims(sce)[["UMAP"]]} populated. The actually
+applied \code{min_dist} and effective \code{n_neighbors} (the graph's
+\code{k} when \code{use_graph = TRUE}) are also recorded in
+\code{metadata(sce)$umap_min_dist} and
+\code{metadata(sce)$umap_n_neighbors} respectively, so downstream
+reporting (e.g. \code{\link{TALARIA_export_first_steps}}) can reflect
+what was really used rather than a sweep's recommendation.
 }
 \description{
 Computes a 2-dimensional UMAP embedding from a reduced-dimension

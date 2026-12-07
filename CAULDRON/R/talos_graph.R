@@ -31,7 +31,12 @@
 #'   \code{"number"}, or \code{"jaccard"}.
 #' @param verbose Logical. Print a summary. Default \code{TRUE}.
 #'
-#' @return SCE with \code{metadata(sce)$snn_graph} populated.
+#' @return SCE with \code{metadata(sce)$snn_graph} populated. The actually
+#'   applied \code{k} and number of PCs are also recorded in
+#'   \code{metadata(sce)$snn_k} and \code{metadata(sce)$snn_n_pcs}
+#'   respectively, so downstream reporting (e.g.
+#'   \code{\link{TALARIA_export_first_steps}}) can reflect what was really
+#'   used rather than a sweep's recommendation.
 #' @export
 TALOS_build_graph <- function(sce,
                                use_rep = "PCA",
@@ -57,6 +62,7 @@ TALOS_build_graph <- function(sce,
 
   metadata(sce)$snn_graph <- g
   metadata(sce)$snn_k     <- as.integer(k)
+  metadata(sce)$snn_n_pcs <- as.integer(n_dims)
 
   if (isTRUE(verbose))
     cat(sprintf(
@@ -90,7 +96,12 @@ TALOS_build_graph <- function(sce,
 #' @param seed Integer. Random seed. Default \code{42L}.
 #' @param verbose Logical. Print a summary. Default \code{TRUE}.
 #'
-#' @return SCE with cluster labels in \code{colData(sce)[[cluster_col]]}.
+#' @return SCE with cluster labels in \code{colData(sce)[[cluster_col]]}. The
+#'   actually applied \code{method} and \code{resolution} are also recorded
+#'   in \code{metadata(sce)$cluster_method} and
+#'   \code{metadata(sce)$cluster_resolution} respectively, so downstream
+#'   reporting (e.g. \code{\link{TALARIA_export_first_steps}}) can reflect
+#'   what was really used rather than a sweep's recommendation.
 #' @export
 TALOS_cluster <- function(sce,
                            method      = c("leiden", "louvain"),
@@ -113,6 +124,9 @@ TALOS_cluster <- function(sce,
   }
 
   colData(sce)[[cluster_col]] <- factor(igraph::membership(communities))
+
+  metadata(sce)$cluster_method     <- method
+  metadata(sce)$cluster_resolution <- resolution
 
   if (isTRUE(verbose)) {
     cl       <- colData(sce)[[cluster_col]]
@@ -198,10 +212,7 @@ TALOS_cluster <- function(sce,
 #'     \item{\code{results}}{Data frame with one row per k: \code{k},
 #'       \code{n_clusters}, \code{modularity} (mean over \code{n_runs}),
 #'       \code{mean_sil} (\code{NA} if silhouette was skipped).}
-#'     \item{\code{plot}}{Multi-panel line plot (one panel per metric) with a
-#'       red dashed vertical line marking the suggested \code{k}.}
-#'     \item{\code{best_k}}{Suggested k — the value with the highest mean
-#'       silhouette (or highest modularity when silhouette is skipped).}
+#'     \item{\code{plot}}{Multi-panel line plot (one panel per metric).}
 #'     \item{\code{params}}{List of sweep parameters for reproducibility.}
 #'   }
 #' @export
@@ -277,23 +288,14 @@ TALOS_tune_k <- function(sce,
 
   res_df <- do.call(rbind, results)
 
-  best_k <- if (do_sil) res_df$k[which.max(res_df$mean_sil)] else
-              res_df$k[which.max(res_df$modularity)]
-
-  p <- .talos_tune_k_plot(res_df, best_k, do_sil)
+  p <- .talos_tune_k_plot(res_df, do_sil)
 
   if (verbose)
-    cat(sprintf(
-      "%s\n  Suggested k: %d (%s)\n%s\n",
-      strrep("\u2500", 56),
-      best_k,
-      if (do_sil) "highest mean silhouette width" else "highest modularity",
-      strrep("\u2500", 56)))
+    cat(sprintf("%s\n", strrep("\u2500", 56)))
 
   structure(
     list(results = res_df,
          plot    = p,
-         best_k  = best_k,
          params  = list(k_range    = k_range,
                         use_rep    = use_rep,
                         n_dims     = n_dims,
@@ -311,7 +313,6 @@ TALOS_tune_k <- function(sce,
 print.talos_k_sweep <- function(x, ...) {
   cat("\u2500\u2500 TALOS k sweep \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n")
   cat(sprintf("  k tested   : %s\n", paste(x$params$k_range, collapse = ", ")))
-  cat(sprintf("  Suggested k: %d\n", x$best_k))
   cat(sprintf("  Method     : %s  |  resolution: %s\n\n",
               x$params$method, x$params$resolution))
   print(x$results, row.names = FALSE)
@@ -383,13 +384,7 @@ print.talos_k_sweep <- function(x, ...) {
 #'       \code{modularity} (mean over \code{n_runs}), \code{mean_sil}
 #'       (\code{NA} if skipped), \code{min_cl_size}.}
 #'     \item{\code{plot}}{Four-panel line plot (n_clusters, modularity,
-#'       mean_sil, min_cl_size vs resolution), one coloured line per method,
-#'       with dashed vertical lines at the best resolution per method.}
-#'     \item{\code{best_params}}{Named list (\code{method}, \code{resolution})
-#'       for the single combination with the highest score across all methods.}
-#'     \item{\code{best_per_method}}{Data frame with the best-scoring row per
-#'       clustering algorithm — useful when \code{method = "both"} to compare
-#'       Leiden and Louvain optima side by side.}
+#'       mean_sil, min_cl_size vs resolution), one coloured line per method.}
 #'     \item{\code{params}}{List of sweep parameters for reproducibility.}
 #'   }
 #' @export
@@ -480,35 +475,14 @@ TALOS_tune_resolution <- function(sce,
 
   res_df <- do.call(rbind, results)
 
-  # ── Best per method ──────────────────────────────────────────────────────────
-  criterion <- if (do_sil) "mean_sil" else "modularity"
-
-  best_per_method <- do.call(rbind, lapply(methods_to_run, function(m) {
-    sub      <- res_df[res_df$method == m, ]
-    best_row <- sub[which.max(sub[[criterion]]), ]
-    best_row$criterion <- criterion
-    best_row
-  }))
-
-  best_i      <- which.max(res_df[[criterion]])
-  best_params <- list(method     = res_df$method[best_i],
-                      resolution = res_df$resolution[best_i])
-
-  p <- .talos_tune_resolution_plot(res_df, best_per_method, do_sil,
-                                    methods_to_run)
+  p <- .talos_tune_resolution_plot(res_df, do_sil, methods_to_run)
 
   if (verbose)
-    cat(sprintf(
-      "%s\n  Best overall: %s, resolution = %.2f (%s)\n%s\n",
-      strrep("\u2500", 56),
-      best_params$method, best_params$resolution, criterion,
-      strrep("\u2500", 56)))
+    cat(sprintf("%s\n", strrep("\u2500", 56)))
 
   structure(
     list(results         = res_df,
          plot            = p,
-         best_params     = best_params,
-         best_per_method = best_per_method,
          params          = list(resolution_range   = resolution_range,
                                 method             = method,
                                 n_pcs              = n_pcs,
@@ -523,18 +497,10 @@ TALOS_tune_resolution <- function(sce,
 #' @export
 print.talos_resolution_sweep <- function(x, ...) {
   cat("\u2500\u2500 TALOS resolution sweep \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n")
-  cat(sprintf("  Best overall: %s, resolution = %.2f\n",
-              x$best_params$method, x$best_params$resolution))
-  cat(sprintf("  Silhouette  : %s\n\n  Best per method:\n",
+  cat(sprintf("  Resolutions tested: %s\n",
+              paste(round(x$params$resolution_range, 2), collapse = ", ")))
+  cat(sprintf("  Silhouette        : %s\n\n",
               if (x$params$silhouette) "yes" else "no"))
-  for (i in seq_len(nrow(x$best_per_method))) {
-    cat(sprintf("    %-8s resolution = %.2f  n_clusters = %d  (%s)\n",
-                x$best_per_method$method[i],
-                x$best_per_method$resolution[i],
-                x$best_per_method$n_clusters[i],
-                x$best_per_method$criterion[i]))
-  }
-  cat("\n")
   print(x$results, row.names = FALSE)
   invisible(x)
 }
@@ -574,7 +540,7 @@ print.talos_resolution_sweep <- function(x, ...) {
 }
 
 
-.talos_tune_k_plot <- function(res_df, best_k, do_sil) {
+.talos_tune_k_plot <- function(res_df, do_sil) {
 
   metrics    <- c("n_clusters", "modularity")
   labels_map <- c(n_clusters = "Number of clusters",
@@ -593,20 +559,16 @@ print.talos_resolution_sweep <- function(x, ...) {
   ggplot(df_long, aes(x = k, y = value)) +
     geom_line(colour = "#4E79A7", linewidth = 0.8) +
     geom_point(colour = "#4E79A7", size = 2.5) +
-    geom_vline(xintercept = best_k, linetype = "dashed",
-               colour = "#E15759", linewidth = 0.7) +
     facet_wrap(~ metric_label, scales = "free_y", ncol = 1) +
-    labs(x       = "k (nearest neighbours)",
-         y       = NULL,
-         title   = "SNN graph k sweep",
-         caption = sprintf("Red dashed: suggested k = %d", best_k)) +
+    labs(x     = "k (nearest neighbours)",
+         y     = NULL,
+         title = "SNN graph k sweep") +
     theme_bw(base_size = 12) +
     theme(panel.grid.minor = element_blank())
 }
 
 
-.talos_tune_resolution_plot <- function(res_df, best_per_method, do_sil,
-                                         methods_to_run) {
+.talos_tune_resolution_plot <- function(res_df, do_sil, methods_to_run) {
 
   metrics <- c("n_clusters", "modularity")
   lab_map <- c(n_clusters  = "Number of clusters",
@@ -627,29 +589,14 @@ print.talos_resolution_sweep <- function(x, ...) {
   method_colours <- c(leiden = "#4E79A7", louvain = "#F28E2B")
   colours_used   <- method_colours[methods_to_run]
 
-  best_lines <- best_per_method[, c("method", "resolution")]
-
-  cap <- paste(
-    vapply(seq_len(nrow(best_per_method)), function(i) {
-      sprintf("%s: res = %.2f  (n_cl = %d)",
-              best_per_method$method[i],
-              best_per_method$resolution[i],
-              best_per_method$n_clusters[i])
-    }, character(1L)),
-    collapse = "   |   ")
-
   ggplot(df_long, aes(x = resolution, y = value, colour = method)) +
     geom_line(linewidth = 0.8) +
     geom_point(size = 2) +
-    geom_vline(data     = best_lines,
-               aes(xintercept = resolution, colour = method),
-               linetype = "dashed", linewidth = 0.7) +
     facet_wrap(~ metric, scales = "free_y", ncol = 1) +
     scale_color_manual(values = colours_used, name = "Method") +
-    labs(x       = "Resolution",
-         y       = NULL,
-         title   = "Clustering resolution sweep",
-         caption = paste("Dashed lines \u2014 best:", cap)) +
+    labs(x     = "Resolution",
+         y     = NULL,
+         title = "Clustering resolution sweep") +
     theme_bw(base_size = 12) +
     theme(panel.grid.minor = element_blank())
 }

@@ -12,6 +12,9 @@ TALARIA_export_ora(
   top_n = 20L,
   plot_width = 8,
   plot_height = 7,
+  font_size = 8,
+  max_label_length = 55,
+  title_wrap_width = 60,
   verbose = TRUE
 )
 }
@@ -31,6 +34,18 @@ sources. Default \code{20L}.}
 
 \item{plot_height}{Numeric. PNG height in inches. Default \code{7}.}
 
+\item{font_size}{Numeric. Base font size for dotplot term labels; the
+title size scales off it (\code{font_size + 4}). Lower it for dotplots
+with many rows/sources or raise it for short lists. Default \code{8}.}
+
+\item{max_label_length}{Integer. Term names longer than this are
+word-wrapped onto multiple lines (never truncated with "..."). Default
+\code{55}.}
+
+\item{title_wrap_width}{Integer. Character width at which the plot title
+is word-wrapped onto multiple lines instead of running outside the
+plot's bounds. Default \code{60}.}
+
 \item{verbose}{Logical. Print a summary. Default \code{TRUE}.}
 }
 \value{
@@ -47,4 +62,10 @@ Up- and down-regulated directions are combined into a single results CSV
 with the "up" and "down" panels shown side by side, each keeping its own
 fold-enrichment axis and significance colour gradient (red for up, blue
 for down) rather than a shared scale.
+
+Dotplots here are generated via \code{\link{ASPIS_plot_ora_dotplot}} --
+call that function directly on \code{result} (or
+\code{result$results[["<cluster>"]]$up}/\code{$down} for a
+\code{keraunos_ora_multi} object) to remake or tweak a single plot
+without re-running this export.
 }
